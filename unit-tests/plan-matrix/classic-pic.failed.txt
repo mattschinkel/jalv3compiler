@@ -53,6 +53,7 @@ sims/gpsim/16f887_gpsim_pin_alias.jal
 sims/gpsim/16f887_gpsim_ptr_formal.jal
 sims/gpsim/16f887_gpsim_ptr_return.jal
 sims/gpsim/16f887_gpsim_ptr_store_inout.jal
+sims/gpsim/16f887_gpsim_reentrant_frame.jal
 sims/gpsim/16f887_gpsim_sfr_overlay.jal
 sims/gpsim/16f887_gpsim_stopwatch.jal
 sims/gpsim/18f26k22_compiler_regression_arrays.jal

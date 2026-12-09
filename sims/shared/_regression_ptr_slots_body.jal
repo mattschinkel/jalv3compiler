@@ -142,6 +142,23 @@ else
 end if
 regression_checkpoint()
 
+-- runtime-indexed BIND into a slot array: retarget the SELECTED slot
+-- (pre-fix MIPS staged the target address before loading the index and
+-- stored the wrong address)
+var byte _ps_bind_a = 10
+var byte _ps_bind_b = 20
+var pointer _ps_bslots[2] as var byte
+_ps_bslots[0] is _ps_bind_a
+_ps_bslots[1] is _ps_bind_a
+var byte _ps_bind_i = 1
+_ps_bslots[_ps_bind_i] is _ps_bind_b
+_ps_bind_b = 88
+var byte _ps_bind_r = _ps_bslots[_ps_bind_i]
+if _ps_bind_r != 88 then
+   _check_failed = true
+end if
+regression_checkpoint()
+
 -- procedure-pointer slot dispatch by runtime index (kept green by the
 -- same slot machinery)
 var byte _ps_disp = 0

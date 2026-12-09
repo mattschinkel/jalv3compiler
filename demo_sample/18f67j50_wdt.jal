@@ -20,6 +20,7 @@ pragma target OSC       INTOSC_NOCLKOUT_PLL
 pragma target PLLDIV    P2
 pragma target CPUDIV    P1
 pragma target WDT       CONTROL
+pragma target WDTPS     P1K                   -- ~4 s WDT timeout
 pragma target XINST     DISABLED
 pragma target DEBUG     DISABLED
 pragma target FCMEN     DISABLED
@@ -51,7 +52,7 @@ var volatile byte phase = 0
 var byte beat
 --
 print_string(serial_data, "JALv2 PIC18F67J50: watchdog\r\n")
-print_string(serial_data, "fuse CONTROL + SWDTEN on\r\n")
+print_string(serial_data, "fuse CONTROL + SWDTEN on, WDTPS 1:1024 (~4 s)\r\n")
 WDTCON_SWDTEN = 1
 phase = 1
 --

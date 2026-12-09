@@ -7,7 +7,7 @@
 --
 -- Description:
 --    Print-library demo using the software (bit-banged) serial library on
---    RB0 (TX) and RB2 (RX) at 9600 8N1, with the LED on RB14 blinking
+--    RB3 (TX) and RB2 (RX) at 9600 8N1, with the LED on RB14 blinking
 --    2 s on / 2 s off.  Runs at 40 MHz from the internal FRC.
 --
 --    The PIC32 software-serial library subtracts the fixed _usec_delay()
@@ -17,10 +17,9 @@
 --    UART sample for high baud rates.
 --
 -- Notes:
---    - Wiring: RB0 (pin 4) -> USB-UART RXD, RB2 (pin 6) <- USB-UART TXD,
+--    - Wiring: RB3 (pin 7) -> USB-UART RXD, RB2 (pin 6) <- USB-UART TXD,
 --      GND common, 3.3 V TTL.
---    - RB0 is also PGED1; keep the programmer on PGED2/PGEC2 (RB10/RB11)
---      or disconnect PGED1 when using this sample.
+--    - RB0 is PGED1, but this sample no longer uses RB0; RB3 is free here.
 --    - Build:
 --        ./bin/jalv3-x86-64 -s 'demo_lib;third_party/jallib/lib' this file
 --    - Program with your PICkit, then release the target from the tool's
@@ -39,9 +38,9 @@ enable_digital_io()                 -- all pins digital (RB14 has an analog func
 _usec_delay(100_000)                -- wait for power to stabilize
 
 const serial_sw_baudrate = 9600
-alias serial_sw_tx_pin is pin_B0
+alias serial_sw_tx_pin is pin_B3
 alias serial_sw_rx_pin is pin_B2
-pin_B0_direction = OUTPUT
+pin_B3_direction = OUTPUT
 pin_B2_direction = INPUT
 include serial_software_pic32
 serial_sw_init()
@@ -61,7 +60,7 @@ var byte n = 0
 
 print_string(serial_data, "========================================\r\n")
 print_string(serial_data, "jalv2 software-serial print demo - PIC32MX270F256B\r\n")
-print_string(serial_data, "9600 8N1, TX=RB0, RX=RB2, SYSCLK 40 MHz\r\n")
+print_string(serial_data, "9600 8N1, TX=RB3, RX=RB2, SYSCLK 40 MHz\r\n")
 print_string(serial_data, "========================================\r\n")
 
 forever loop

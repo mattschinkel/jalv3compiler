@@ -55,22 +55,22 @@ PORTG = 0
 --
 print_string(serial_data, "JALv2 PIC18F67J50: SFR bit overlay\r\n")
 --
-pin = 5
+pin = 1
 portg_bits[pin] = ON
-if (PORTG & 0x20) == 0 then
+if (PORTG & 0x02) == 0 then
    bad = bad + 1
 end if
-if portg_bits[5] == 0 then
+if portg_bits[1] == 0 then
    bad = bad + 1
 end if
 portg_bits[pin] = OFF
-if (PORTG & 0x20) != 0 then
+if (PORTG & 0x02) != 0 then
    bad = bad + 1
 end if
 --
 portg_bits[0] = ON
-portg_bits[7] = ON
-if (PORTG & 0x81) != 0x81 then
+portg_bits[1] = ON
+if (PORTG & 0x03) != 0x03 then
    bad = bad + 1
 end if
 --

@@ -9,7 +9,8 @@
 --              from the instruction clock with a 1:256 prescaler; the sample
 --              zeroes it, waits 1 ms with `_usec_delay`, and prints the
 --              elapsed tick count.  At 48 MHz one instruction cycle is
---              20.83 ns, so 1 ms is 48000 cycles = ~187 ticks.
+--              83.33 ns, so 1 ms is 12000 instruction cycles; with the
+--              1:256 prescaler that is ~47 TMR0 ticks.
 --
 --              Results are printed on UART1 and the LED shows in-window.
 
@@ -64,7 +65,7 @@ forever loop
    print_string(serial_data, "1 ms -> TMR0 ticks: ")
    print_byte_dec(serial_data, ticks)
    print_crlf(serial_data)
-   if (ticks >= 180) & (ticks <= 195) then
+   if (ticks >= 43) & (ticks <= 50) then
       led1 = ON
    else
       led1 = OFF

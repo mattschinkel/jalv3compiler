@@ -8,10 +8,10 @@
 -- Description:
 --    Print-library demo using the software (bit-banged) serial library on
 --    RF0 (TX) and RF1 (RX) at 9600 8N1, with the LED on RB14 blinking
---    2 s on / 2 s off.  Runs at 40 MHz from the internal FRC.
+--    2 s on / 2 s off.  Runs at 200 MHz from the FRC/SPLL.
 --
 --    The PIC32 software-serial library subtracts the fixed _usec_delay()
---    call overhead (~29 us at 40 MHz) from each bit time.  Without that
+--    call overhead from each bit time.  Without that
 --    correction 1200 works but 9600 is garbage.  115200 cannot be reached
 --    with _usec_delay (the bit time would be negative); use the hardware
 --    UART sample for high baud rates.

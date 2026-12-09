@@ -14,7 +14,7 @@
 --    once-per-second heartbeat at 115200 8N1.
 --
 -- Notes:
---    - UART wiring used here: RPB0 = U1TX, RPB2 = U1RX (U1RXR code
+--    - UART wiring used here: RPB3 = U1TX, RPB2 = U1RX (U1RXR code
 --      0b0100), 115200 8N1.  Change the aliases for your board.
 --    - PBCLK = SYSCLK/2 (FPBDIV=1 in the solved fuse word), so the
 --      serial library's default uart clock (target_clock/2) is right.
@@ -40,11 +40,11 @@ alias led is pin_B5
 pin_B5_direction = OUTPUT
 
 const serial_hw_baudrate = 115_200
-alias serial_hw_pin_tx is pin_B0
-alias serial_hw_pin_tx_direction is pin_B0_direction
+alias serial_hw_pin_tx is pin_B3
+alias serial_hw_pin_tx_direction is pin_B3_direction
 alias serial_hw_pin_rx is pin_B2
 alias serial_hw_pin_rx_direction is pin_B2_direction
-alias serial_hw_tx_pps is RPB0R
+alias serial_hw_tx_pps is RPB3R
 const serial_hw_rx_pps = PPS_IN_U1RX_RPB2
 
 include serial_hardware

@@ -71,7 +71,10 @@ if defined(_MIPS_FAMILY) then
 -- - WDTCLR is self-clearing
 --------------------------------------------------------------------------------
    procedure wdt_clear() is
-      WDTCON_WDTCLR = 1
+      -- MX WDTCON is write-only: WDTCLR bit/RMW writes reset the part.
+      -- Re-arming ON off->on resets the counter and works on silicon.
+      WDTCON_ON = 0
+      WDTCON_ON = 1
    end procedure
 
 --------------------------------------------------------------------------------

@@ -10,7 +10,7 @@
 -- @sim_validate begin
 -- duration_s: 3.0
 -- machine: pic32mx7-explorer16
--- expect byte v__check_step 10
+-- expect byte v__check_step 11
 -- @sim_validate end
 --
 include regression_32mx270f256b_device

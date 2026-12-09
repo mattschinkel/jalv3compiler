@@ -3554,11 +3554,32 @@ void mips_op_generate(pfile_t *pf, const cmd_t cmd)
   if (OPERATOR_POINTER_ASSIGN == op) {
     /* `p is ha` / `slots[i] is ha`: store the 32-bit address of the target
      * into the pointer slot (4 bytes, plus any slot baseofs). */
+    value_t b;
+
     if (!v1 || !dst) {
       return;
     }
-    mips_load_address_of(pf, v1, MIPS_REG_T1);
-    mips_store_ram(pf, dst, MIPS_REG_T1, 4);
+    b = value_baseofs_get(dst);
+    if (b && !value_is_const(b)) {
+      variable_t    v;
+      unsigned long base;
+
+      /* Runtime slot index: load the index FIRST.  The assignment value
+       * ($t1) is staged before the store; loading the index through
+       * mips_load_value can clobber it and leave a wrong address in the
+       * selected slot. */
+      mips_load_value(pf, b, MIPS_REG_T2);
+      mips_load_address_of(pf, v1, MIPS_REG_T1);
+      v = value_variable_get(dst);
+      base = mips_var_ram(v);
+      mips_emit_ram_ptr(MIPS_REG_T0, base);
+      (void) mips_code_r_alloc(MIPS_OP_ADDU, MIPS_REG_T0, MIPS_REG_T0,
+          MIPS_REG_T2, 0);
+      mips_store_le_bytes(MIPS_REG_T1, MIPS_REG_T0, 4);
+    } else {
+      mips_load_address_of(pf, v1, MIPS_REG_T1);
+      mips_store_ram(pf, dst, MIPS_REG_T1, 4);
+    }
     return;
   }
 
