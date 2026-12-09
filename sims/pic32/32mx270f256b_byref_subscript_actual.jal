@@ -1,0 +1,40 @@
+-- ------------------------------------------------------
+-- Title: PIC32MX270F256B -- byref subscript actual
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--   A byref formal is a raw byte view of the ACTUAL's storage.  When the
+--   actual is a subscript (`buf[ix]`) the view must alias that element;
+--   the call-site view used to drop the index and write `buf[0]`.
+--   Runtime and constant indices are both pinned.
+--
+-- @sim_validate begin
+-- duration_s: 1.0
+-- machine: pic32mx7-explorer16
+-- expect byte v__check_step 2
+-- expect byte v_buf 0x00
+-- expect byte v_buf+2 0x22
+-- expect byte v_buf+3 0x33
+-- @sim_validate end
+-- ------------------------------------------------------
+
+include regression_32mx270f256b_device
+include regression_pic32
+
+var volatile byte buf[4] = { 0, 0, 0, 0 }
+var volatile byte ix = 2
+
+procedure set_buf(byref out arr[], byte in val) is
+   arr[0] = val
+end procedure
+
+set_buf(buf[ix], 0x22)
+if buf[2] == 0x22 then
+   regression_checkpoint()
+end if
+
+set_buf(buf[3], 0x33)
+if buf[3] == 0x33 then
+   regression_checkpoint()
+end if

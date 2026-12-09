@@ -4,11 +4,10 @@
 -- Compiler: 3.0a1
 --
 -- Description:
---    Pins the string (3) and pointer (5) tags of eng-review Q3.  A dynamic
---    string actual is element-accessible (COUNT is the payload length, no
---    clone), a byte-pointer actual aliases its POINTEE (COUNT 1), and a
---    pointer-to-string actual takes the string tag (payload, COUNT 2), each
---    selecting only its own `_is_*` predicate in the same body.
+--    Pins the byref view tag: a dynamic string and a pointer-to-string both
+--    test _is_string() (payload, COUNT 2), while a byte-pointer actual
+--    aliases its POINTEE and tests _is_byte() with COUNT 1.  Each call
+--    selects only its own `_is_*` predicate in the same body.
 --
 -- ----------------------------------------------------------------------------
 
@@ -16,13 +15,13 @@
 -- steps: 120000
 -- expect byte v__check_step 1
 -- expect byte v__s_str 1
--- expect byte v__s_ptr 0
+-- expect byte v__s_byte 0
 -- expect byte v__s_cnt 2
 -- expect byte v__q_str 0
--- expect byte v__q_ptr 1
+-- expect byte v__q_byte 1
 -- expect byte v__q_cnt 1
 -- expect byte v__r_str 1
--- expect byte v__r_ptr 0
+-- expect byte v__r_byte 0
 -- expect byte v__r_cnt 2
 -- @picsim_validate end
 
@@ -32,26 +31,26 @@ include regression
 include strings_dynamic
 
 var volatile byte _p_str = 9
-var volatile byte _p_ptr = 9
+var volatile byte _p_byte = 9
 var volatile byte _p_cnt = 9
 var volatile byte _s_str = 9
-var volatile byte _s_ptr = 9
+var volatile byte _s_byte = 9
 var volatile byte _s_cnt = 9
 var volatile byte _q_str = 9
-var volatile byte _q_ptr = 9
+var volatile byte _q_byte = 9
 var volatile byte _q_cnt = 9
 var volatile byte _r_str = 9
-var volatile byte _r_ptr = 9
+var volatile byte _r_byte = 9
 var volatile byte _r_cnt = 9
 
 procedure probe(byref in arr[]) is
    _p_str = 0
-   _p_ptr = 0
+   _p_byte = 0
    if _is_string() then
       _p_str = 1
    end if
-   if _is_pointer() then
-      _p_ptr = 1
+   if _is_byte() then
+      _p_byte = 1
    end if
    _p_cnt = byte(COUNT(arr))
 end procedure
@@ -64,20 +63,20 @@ var pointer ps as var string
 sv = "AB"
 probe(sv)
 _s_str = _p_str
-_s_ptr = _p_ptr
+_s_byte = _p_byte
 _s_cnt = _p_cnt
 
 bv = 7
 pv is bv
 probe(pv)
 _q_str = _p_str
-_q_ptr = _p_ptr
+_q_byte = _p_byte
 _q_cnt = _p_cnt
 
 ps is sv
 probe(ps)
 _r_str = _p_str
-_r_ptr = _p_ptr
+_r_byte = _p_byte
 _r_cnt = _p_cnt
 
 regression_checkpoint()

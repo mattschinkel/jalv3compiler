@@ -4,12 +4,14 @@
 -- Compiler: JALv2
 --
 -- Description:
---    An IN-only open byte-array formal reads a heap string's PAYLOAD in
---    place (`&heap[payload]` + COUNT) instead of snapshotting it, but only
---    into a callee that cannot reallocate a heap string.  The witness checks
---    both sides: a pure reader (by reference) and a callee that appends to
---    the SAME string through a global (the taint gate keeps the snapshot, so
---    its reads stay valid after the reallocation).
+--    An IN-only byref formal reads a heap string's PAYLOAD in place
+--    (`&heap[payload]` + COUNT) and never copies it.  A value array formal
+--    (`byte in x[]`) keeps the snapshot when the callee can reallocate the
+--    string, so its reads stay valid after the reallocation.  The witness
+--    checks a byref reader through a string variable and through a
+--    `var pointer p as var string`.  A callee that may reallocate the
+--    string is refused at the call site (negative test
+--    unit-tests/negative/byref_string_moved.jal).
 --
 -- @gpsim_validate begin
 -- steps: 600000
@@ -17,7 +19,6 @@
 -- expect byte v__check_step 2
 -- expect byte v_ok 1
 -- expect byte v_pok 1
--- expect byte v_mok 2
 -- @gpsim_validate end
 --
 -- ----------------------------------------------------------------------------
@@ -31,20 +32,11 @@ var string s
 var pointer p as var string
 var volatile byte ok = 0
 var volatile byte pok = 0
-var volatile byte mok = 0
 
 -- pure reader: no string is allocated here
 procedure pure_check(byref in x[], word in n) is
    if (n == 5) & (x[0] == "a") & (x[4] == "e") then
       ok = 1
-   end if
-end procedure
-
--- tainted: appends to the source string through the global, reallocating it
-procedure mut_check(byref in x[], word in n) is
-   s = s & "!"
-   if (n == 5) & (x[0] == "a") & (x[4] == "e") then
-      mok = 1
    end if
 end procedure
 
@@ -60,11 +52,6 @@ procedure run() is
       if ok == 1 then
          pok = 1
       end if
-   end if
-   mut_check(s, COUNT(s))       -- snapshot path; s becomes "abcde!"
-   mut_check(s, COUNT(s))       -- snapshot path again after the realloc
-   if (mok == 1) & (COUNT(s) == 7) then
-      mok = 2
    end if
    regression_checkpoint()
    regression_checkpoint()

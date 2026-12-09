@@ -1850,9 +1850,9 @@ static void jal_expr_skip_to_close(pfile_t *pf)
  * single-type fold can replace the tag with its constant and the back end
  * folds the AND/EQ chain.  `_is_byte()' etc. ignore the SIGNED bit, keeping
  * the old size-based behaviour for sbyte/sword/sdword; the `_is_s*()'
- * predicates test it.  Array/pointer predicates test the matching element or
- * pointee code; `_is_array()'/`_is_pointer()'/`_is_string()' are the
- * kind-only tests. */
+ * predicates test it.  The array predicates test the matching element code;
+ * `_is_array()'/`_is_string()' are the kind-only tests.  A pointer actual
+ * carries its pointee code, so it is tested by the pointee predicates. */
 typedef struct jal_byref_is_ {
   const char *name;
   unsigned    mask;
@@ -1878,7 +1878,6 @@ static const jal_byref_is_t jal_byref_is[] = {
       BYREF_TAG_SIGNED | BYREF_TAG_OWORD },
   { "_is_string",          BYREF_TAG_STRING_MASK, BYREF_TAG_STRING },
   { "_is_array",           BYREF_TAG_ARRAY, BYREF_TAG_ARRAY },
-  { "_is_pointer",         BYREF_TAG_POINTER, BYREF_TAG_POINTER },
   { "_is_byte_array",      BYREF_TAG_SCALAR_MASK,
       BYREF_TAG_ARRAY | BYREF_TAG_BYTE },
   { "_is_word_array",      BYREF_TAG_SCALAR_MASK,
@@ -1900,29 +1899,7 @@ static const jal_byref_is_t jal_byref_is[] = {
   { "_is_sqword_array",    BYREF_TAG_SIGNED_MASK,
       BYREF_TAG_SIGNED | BYREF_TAG_ARRAY | BYREF_TAG_QWORD },
   { "_is_soword_array",    BYREF_TAG_SIGNED_MASK,
-      BYREF_TAG_SIGNED | BYREF_TAG_ARRAY | BYREF_TAG_OWORD },
-  { "_is_byte_pointer",    BYREF_TAG_SCALAR_MASK,
-      BYREF_TAG_POINTER | BYREF_TAG_BYTE },
-  { "_is_word_pointer",    BYREF_TAG_SCALAR_MASK,
-      BYREF_TAG_POINTER | BYREF_TAG_WORD },
-  { "_is_dword_pointer",   BYREF_TAG_SCALAR_MASK,
-      BYREF_TAG_POINTER | BYREF_TAG_DWORD },
-  { "_is_qword_pointer",   BYREF_TAG_SCALAR_MASK,
-      BYREF_TAG_POINTER | BYREF_TAG_QWORD },
-  { "_is_oword_pointer",   BYREF_TAG_SCALAR_MASK,
-      BYREF_TAG_POINTER | BYREF_TAG_OWORD },
-  { "_is_float_pointer",   BYREF_TAG_SCALAR_MASK,
-      BYREF_TAG_POINTER | BYREF_TAG_FLOAT },
-  { "_is_sbyte_pointer",   BYREF_TAG_SIGNED_MASK,
-      BYREF_TAG_SIGNED | BYREF_TAG_POINTER | BYREF_TAG_BYTE },
-  { "_is_sword_pointer",   BYREF_TAG_SIGNED_MASK,
-      BYREF_TAG_SIGNED | BYREF_TAG_POINTER | BYREF_TAG_WORD },
-  { "_is_sdword_pointer",  BYREF_TAG_SIGNED_MASK,
-      BYREF_TAG_SIGNED | BYREF_TAG_POINTER | BYREF_TAG_DWORD },
-  { "_is_sqword_pointer",  BYREF_TAG_SIGNED_MASK,
-      BYREF_TAG_SIGNED | BYREF_TAG_POINTER | BYREF_TAG_QWORD },
-  { "_is_soword_pointer",  BYREF_TAG_SIGNED_MASK,
-      BYREF_TAG_SIGNED | BYREF_TAG_POINTER | BYREF_TAG_OWORD }
+      BYREF_TAG_SIGNED | BYREF_TAG_ARRAY | BYREF_TAG_OWORD }
 };
 
 /* A `pragma byref_clone on' body re-flavors its byref formal as a dynamic

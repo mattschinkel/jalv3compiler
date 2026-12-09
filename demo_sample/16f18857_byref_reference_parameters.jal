@@ -91,10 +91,10 @@ procedure upcase_first(byref in out arr[]) is
    arr[0] = 72
 end procedure
 
--- (5) branch on the hidden runtime tag: one body, six actual types.
--- independent `if`s (not if/elsif): under the future bitmask tag a single
--- actual (e.g. pointer-to-byte) may fire MORE than one predicate.  Each
--- fired predicate ORs its bit into `_kind` so the tour can verify it.
+-- (5) branch on the hidden runtime tag: one body, five actual types.
+-- independent `if`s (not if/elsif): a single actual may fire MORE than one
+-- predicate (e.g. an sbyte fires _is_byte() and _is_sbyte()).  Each fired
+-- predicate ORs its bit into `_kind` so the tour can verify it.
 procedure kind_of(byref in arr[]) is
    _kind = 0
    if _is_byte()    then
@@ -117,10 +117,6 @@ procedure kind_of(byref in arr[]) is
       _kind = _kind | 0x10
       print_string(serial_data, "array ")
    end if
-   if _is_pointer() then
-      _kind = _kind | 0x20
-      print_string(serial_data, "pointer ")
-   end if
 end procedure
 
 -- (6) single-type routine: every call passes a word, so the tag folds away
@@ -135,11 +131,11 @@ procedure first_is_z(byref in out arr[]) is
    arr[0] = 90
 end procedure
 
--- (8) a pointer actual aliases its POINTEE (tag 5)
+-- (8) a pointer actual aliases its POINTEE (byte view)
 procedure store_via_pointer(byref in out arr[]) is
    var byte b at arr
    b = 0x77
-   if _is_pointer() then
+   if _is_byte() then
       _ck_ptr = 1
    end if
 end procedure

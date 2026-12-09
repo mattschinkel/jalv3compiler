@@ -1,0 +1,10 @@
+-- negative: a const array is a ROM lookup table; a writing `in` formal is refused
+include 16f877
+
+const byte K[4] = {1, 2, 3, 4}
+
+procedure p(byte in arr[]) is
+   arr[0] = 1
+end procedure
+
+p(K)

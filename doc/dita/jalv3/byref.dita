@@ -31,6 +31,17 @@ end procedure</codeblock>
       and an <codeph>oword</codeph> 16 bytes; an array is its total byte size.
       A string actual keeps its payload marshalling and stays
       element-accessible.</p>
+
+      <p>A string actual is a REFERENCE too: the formal views the string's
+      payload in place, the hidden count is the runtime text length, and the
+      elements stay accessible. The compiler never copies a byref string.
+      When the callee may reallocate the string (an append through the
+      formal or through another alias), or the target cannot view the string
+      heap, the call is refused instead of being silently turned into a copy:
+      <codeph>cannot pass the string ... by reference: ... copy the text into
+      a local array first</codeph>. A value array formal such as
+      <codeph>byte in str[]</codeph> (the <codeph>print_string</codeph> shape)
+      keeps the snapshot copy.</p>
     </section>
 
     <section>
@@ -38,10 +49,11 @@ end procedure</codeblock>
 
       <p>Each byref formal carries one hidden runtime tag byte. Bits 0..2 are
       the size/type code: 0 byte, 1 word, 2 dword, 3 qword, 4 oword, 5 float.
-      Bit 3 is string, bit 4 array, bit 5 pointer and bit 6 signed. An array
-      carries its ELEMENT code plus ARRAY; a pointer carries its POINTEE code
-      plus POINTER. A pointer-to-string actual is marshalled as a string and
-      carries STRING only. The predicates lower to
+      Bit 3 is string, bit 4 array and bit 6 signed. The tag describes the
+      VIEW the formal holds: an array carries its ELEMENT code plus ARRAY, and
+      a pointer actual carries its POINTEE code, because the formal aliases
+      the pointee (a pointer-to-byte is a byte view, a pointer-to-string a
+      string). The predicates lower to
       <codeph>(tag &amp; mask) == value</codeph>, so a single-type call folds
       them to constants.</p>
 
@@ -135,8 +147,8 @@ end procedure</codeblock>
         </tgroup>
       </table>
 
-      <p><b>Kind predicates.</b> These test what the actual is, not its
-      element or pointee type:</p>
+      <p><b>Kind predicates.</b> These test what the view is, not its
+      element type:</p>
 
       <table>
         <tgroup cols="2" colsep="1" rowsep="1">
@@ -153,10 +165,6 @@ end procedure</codeblock>
               <entry><codeph>_is_array()</codeph></entry>
               <entry>an array (including a fixed
               <codeph>const byte[] = "..."</codeph>)</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_pointer()</codeph></entry>
-              <entry>a pointer</entry>
             </row>
           </tbody>
         </tgroup>
@@ -220,63 +228,10 @@ end procedure</codeblock>
         </tgroup>
       </table>
 
-      <p><b>Pointee predicates.</b> True for a pointer whose pointee has the
-      named type:</p>
-
-      <table>
-        <tgroup cols="2" colsep="1" rowsep="1">
-          <tbody>
-            <row>
-              <entry><b>Predicate</b></entry>
-              <entry><b>True when the actual is</b></entry>
-            </row>
-            <row>
-              <entry><codeph>_is_byte_pointer()</codeph></entry>
-              <entry>a pointer to byte</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_word_pointer()</codeph></entry>
-              <entry>a pointer to word</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_dword_pointer()</codeph></entry>
-              <entry>a pointer to dword</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_qword_pointer()</codeph></entry>
-              <entry>a pointer to qword</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_oword_pointer()</codeph></entry>
-              <entry>a pointer to oword</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_float_pointer()</codeph></entry>
-              <entry>a pointer to float</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_sbyte_pointer()</codeph></entry>
-              <entry>a pointer to sbyte</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_sword_pointer()</codeph></entry>
-              <entry>a pointer to sword</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_sdword_pointer()</codeph></entry>
-              <entry>a pointer to sdword</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_sqword_pointer()</codeph></entry>
-              <entry>a pointer to sqword</entry>
-            </row>
-            <row>
-              <entry><codeph>_is_soword_pointer()</codeph></entry>
-              <entry>a pointer to soword</entry>
-            </row>
-          </tbody>
-        </tgroup>
-      </table>
+      <p>A pointer actual is tested by its pointee type: a
+      <codeph>pointer as var byte</codeph> view tests <codeph>_is_byte()</codeph>
+      and a <codeph>pointer as var qword</codeph> view tests
+      <codeph>_is_qword()</codeph>. There is no pointer-kind predicate.</p>
 
       <p>A fixed <codeph>const byte[] = "..."</codeph> is an array, so it
       tests <codeph>_is_array()</codeph>, not <codeph>_is_string()</codeph>;
@@ -315,9 +270,16 @@ end procedure</codeblock>
         function-pointer signatures are refused;</li>
         <li>a pointer actual may have a numeric or float pointee of any
         supported width (byte, word, dword, qword, oword, float); the
-        hidden count is the pointee byte size and the pointer predicates
-        report the pointee type. A pointer to a structure or another
-        pointer is not a scalar view and is refused.</li>
+        hidden count is the pointee byte size and the tag reports the pointee
+        type. A pointer to a structure or another pointer is not a scalar
+        view and is refused;</li>
+        <li>a byref string actual is refused when the callee may reallocate
+        the string or the target cannot view the heap; copy the text into a
+        local array first. The call is never silently turned into a copy;</li>
+        <li>a const array or string actual is a ROM lookup table: passing it
+        to an <codeph>in</codeph> / <codeph>byref in</codeph> formal the
+        callee writes through is refused (jalv2's lookup-table rule); a
+        read-only callee still accepts it.</li>
       </ul>
     </section>
   </body>

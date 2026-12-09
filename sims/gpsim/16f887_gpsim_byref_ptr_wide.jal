@@ -5,8 +5,8 @@
 --
 -- Description:
 --   The 14-bit FSR path must also alias a qword pointer through the byref
---   byte view: tag _is_qword_pointer(), COUNT 8, and an 8-byte read/write
---   through the `at` overlay.
+--   byte view: the pointee tag _is_qword(), COUNT 8, and an 8-byte
+--   read/write through the `at` overlay.
 --
 -- @gpsim_validate begin
 -- steps: 300000
@@ -35,7 +35,7 @@ var volatile byte q_wcnt
 
 procedure qread(byref in a[]) is
    var qword v at a
-   if _is_qword_pointer() then
+   if _is_qword() then
       q_in = 1
    else
       q_in = 2
@@ -47,7 +47,7 @@ end procedure
 procedure qwrite(byref in out a[]) is
    var qword v at a
    v = 0xDEADBEEF01020304
-   if _is_qword_pointer() then
+   if _is_qword() then
       q_wout = 1
    else
       q_wout = 2

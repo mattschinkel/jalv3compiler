@@ -5,7 +5,7 @@
 --
 -- Description:
 --   A qword pointer passed to `byref in out a[]` is a byte view of its
---   pointee: _is_qword_pointer() true, COUNT 8, and an 8-byte qword
+--   pointee: the hidden tag reports _is_qword(), COUNT 8, and an 8-byte qword
 --   read/write through the `at` overlay.  A byte/qword mixed call keeps the
 --   runtime tag.
 --
@@ -23,7 +23,7 @@ var volatile byte r
 procedure qwrite(byref in out a[]) is
    var qword v at a
    v = 0x1122334455667788
-   if _is_qword_pointer() then
+   if _is_qword() then
       r = r | 0x01
    end if
    if byte(COUNT(a)) == 8 then
@@ -39,10 +39,10 @@ procedure qread(byref in a[]) is
 end procedure
 
 procedure kind(byref in a[]) is
-   if _is_qword_pointer() then
+   if _is_qword() then
       r = r | 0x08
    end if
-   if _is_byte_pointer() then
+   if _is_byte() then
       r = r | 0x10
    end if
 end procedure

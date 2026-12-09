@@ -1,0 +1,70 @@
+-- ----------------------------------------------------------------------------
+-- Title: 16F887 gpsim -- pointer actuals report their pointee view
+-- Author: Matthew Schinkel, Copyright (c) 2026, all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--   A byref formal aliases the actual's storage, so a pointer actual is a
+--   view of its pointee: a byte pointer reports _is_byte(), a qword pointer
+--   _is_qword(), and COUNT stays the pointee byte size.  There is no
+--   pointer-kind tag.
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- expect byte v__check_step 1
+-- expect byte v_b_ok 1
+-- expect byte v_b_cnt 1
+-- expect byte v_q_ok 1
+-- expect byte v_q_cnt 8
+-- expect byte v_q_seen 0x88
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte b_ok
+var volatile byte b_cnt
+var volatile byte q_ok
+var volatile byte q_cnt
+var volatile byte q_seen
+
+procedure bprobe(byref in a[]) is
+   if _is_byte() then
+      b_ok = 1
+   end if
+   b_cnt = byte(COUNT(a))
+end procedure
+
+procedure qprobe(byref in a[]) is
+   var qword v at a
+   if _is_qword() then
+      q_ok = 1
+   end if
+   q_cnt = byte(COUNT(a))
+   q_seen = byte(v)
+end procedure
+
+var byte bv
+var qword qv
+var pointer pb as var byte
+var pointer pq as var qword
+
+procedure run() is
+   regression_begin_run()
+   b_ok = 0
+   b_cnt = 0
+   q_ok = 0
+   q_cnt = 0
+   q_seen = 0
+   bv = 7
+   pb is bv
+   bprobe(pb)
+   qv = 0x1122334455667788
+   pq is qv
+   qprobe(pq)
+   regression_checkpoint()
+end procedure
+
+run()

@@ -12,16 +12,15 @@
 --    the out direction uses: the formal's runtime chunk map with the
 --    staged base offset -- so a 300-byte (word-index) heap reads in place
 --    too, and the RAM cost of a heap-sized buffer per call site is gone.
---    A tainted callee keeps the snapshot on the IN side.
+--    A callee that may reallocate the string is refused at the call site.
 --
 -- @gpsim_validate begin
 -- steps: 800000
 -- frequency_hz: auto
--- expect byte v__check_step 4
+-- expect byte v__check_step 3
 -- expect byte v_ok1 1
 -- expect byte v_ok2 1
 -- expect byte v_ok3 1
--- expect byte v_ok4 1
 -- @gpsim_validate end
 --
 -- ----------------------------------------------------------------------------
@@ -36,7 +35,6 @@ var string t
 var volatile byte ok1 = 0
 var volatile byte ok2 = 0
 var volatile byte ok3 = 0
-var volatile byte ok4 = 0
 
 -- constant and dynamic indexes, inside one boolean chain
 procedure peek(byref in x[], word in n) is
@@ -58,14 +56,6 @@ procedure sum5(byref in x[], word in n) is
    end if
 end procedure
 
--- a callee that grows a string is tainted: the IN side keeps the snapshot
-procedure mut_check(byref in x[], word in n) is
-   s = s & "!"
-   if (n == 5) & (x[0] == "a") & (x[4] == "e") then
-      ok4 = 1
-   end if
-end procedure
-
 procedure run() is
    regression_begin_run()
    s = "abcde"
@@ -78,8 +68,6 @@ procedure run() is
    if (t[0] == "v") & (s[0] == "a") & (COUNT(s) == 5) & (COUNT(t) == 5) then
       ok3 = 1
    end if
-   regression_checkpoint()
-   mut_check(s, COUNT(s))
    regression_checkpoint()
 end procedure
 

@@ -5,7 +5,8 @@
 --
 -- Description:
 --   Covers the bitmask tag predicates: qword/oword/float, signed scalars,
---   byte element array, byte pointer, and the existing kind predicates.
+--   byte element array, and the kind predicates.  A pointer actual carries
+--   its pointee type, so a byte pointer reports _is_byte() and COUNT 1.
 --   Uniform procedures fold their tag; `kind' is called with several types
 --   so its tag stays live.  The qword/oword scalar views are read through an
 --   `at' overlay to prove the 8/16-byte alias is real.
@@ -33,7 +34,7 @@
 -- expect byte v_bp_ok 0x01
 -- expect byte v_mix_q 0x01
 -- expect byte v_mix_ba 0x10
--- expect byte v_mix_p 0x40
+-- expect byte v_mix_p 0x80
 -- @gpsim_validate end
 -- ----------------------------------------------------------------------------
 
@@ -150,7 +151,7 @@ procedure bas(byref in a[]) is
 end procedure
 
 procedure bps(byref in a[]) is
-   if _is_byte_pointer() then
+   if _is_byte() then
       bp_ok = 1
    end if
 end procedure
@@ -173,8 +174,8 @@ procedure kind(byref in a[]) is
    if _is_qword_array() then
       k = k | 0x20
    end if
-   if _is_pointer() then
-      k = k | 0x40
+   if _is_byte() then
+      k = k | 0x80
    end if
    if _is_qword() then
       mix_q = k
@@ -182,7 +183,7 @@ procedure kind(byref in a[]) is
    if _is_byte_array() then
       mix_ba = k
    end if
-   if _is_pointer() then
+   if _is_byte() then
       mix_p = k
    end if
 end procedure

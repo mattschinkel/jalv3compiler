@@ -700,14 +700,14 @@ void jal_proc_body_guard_note(pfile_t *pf)
 
 /* a clone variant is keyed by the set of open-array formals re-flavoured as
  * string handles: bit n names member n of the procedure definition */
-#define JAL_PROC_STRCLONE_MASK_BITS (8 * sizeof(unsigned long))
+#define JAL_PROC_STRCLONE_MASK_BITS (8 * sizeof(size_t))
 
-static boolean_t jal_proc_strclone_mask_test(unsigned long mask, size_t bit)
+static boolean_t jal_proc_strclone_mask_test(size_t mask, size_t bit)
 {
   if (bit >= JAL_PROC_STRCLONE_MASK_BITS) {
     return BOOLEAN_FALSE;
   }
-  return (mask & (1UL << bit)) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+  return (mask & ((size_t) 1 << bit)) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
 }
 
 /* is member IDX of the procedure's def a BYREF formal's pointer?  (used by
@@ -779,7 +779,7 @@ static boolean_t jal_proc_strclone_eligible(pfile_proc_t *orig)
 /* find or create the string-flavored clone (documented at the
  * definition) */
 static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
-    unsigned long mask);
+    size_t mask);
 
 void jal_parse_procedure_common(pfile_t *pf, jal_parse_proc_type type,
   const pfile_pos_t *statement_start)
@@ -1285,7 +1285,7 @@ void jal_parse_procedure_common(pfile_t *pf, jal_parse_proc_type type,
  * formals NOT in the mask -- is duplicated unchanged, so their pointer/view
  * marshalling and count slot survive in the same variant. */
 static variable_def_t jal_proc_strclone_def(pfile_t *pf, pfile_proc_t *orig,
-    unsigned long mask)
+    size_t mask)
 {
   variable_def_t       def;
   variable_def_t       odef;
@@ -1505,13 +1505,13 @@ static cmd_t jal_proc_body_cmd_head(pfile_t *pf, pfile_proc_t *proc)
  * RETURN
  *   the callee mask (0 when this call passes no re-flavored formal on)
  */
-static unsigned long jal_proc_strclone_passon_mask(pfile_proc_t *orig,
-    unsigned long mask, cmd_t cmd)
+static size_t jal_proc_strclone_passon_mask(pfile_proc_t *orig,
+    size_t mask, cmd_t cmd)
 {
   value_t      *params;
   size_t        ct;
   size_t        j;
-  unsigned long cmask;
+  size_t cmask;
 
   cmask  = 0;
   params = cmd_brproc_params_get(cmd);
@@ -1535,7 +1535,7 @@ static unsigned long jal_proc_strclone_passon_mask(pfile_proc_t *orig,
     if (mdef
         && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(mdef))
         && variable_def_flag_test(mdef, VARIABLE_DEF_FLAG_OPENARRAY)) {
-      cmask |= (1UL << j);
+      cmask |= ((size_t) 1 << j);
     }
   }
   return cmask;
@@ -1562,7 +1562,7 @@ static unsigned long jal_proc_strclone_passon_mask(pfile_proc_t *orig,
  *   BOOLEAN_TRUE when every pass-on can be re-routed, else BOOLEAN_FALSE
  */
 static boolean_t jal_proc_strclone_passon_ok(pfile_t *pf,
-    pfile_proc_t *orig, unsigned long mask)
+    pfile_proc_t *orig, size_t mask)
 {
   cmd_t cmd;
 
@@ -1571,7 +1571,7 @@ static boolean_t jal_proc_strclone_passon_ok(pfile_t *pf,
   for (cmd = jal_proc_body_cmd_head(pf, orig); cmd;
        cmd = cmd_link_get(cmd)) {
     pfile_proc_t *callee;
-    unsigned long cmask;
+    size_t cmask;
     value_t       procv;
     value_t      *parms;
     size_t        ct;
@@ -1619,7 +1619,7 @@ static boolean_t jal_proc_strclone_passon_ok(pfile_t *pf,
  * reads the original tag; the clone's formal is a dynamic string, so the
  * type is known and the body's tag read can become the string constant. */
 static boolean_t jal_proc_strclone_masked_tag(pfile_proc_t *orig,
-    unsigned long mask, const char *name)
+    size_t mask, const char *name)
 {
   variable_def_member_t mbr;
   size_t                mi;
@@ -1635,7 +1635,7 @@ static boolean_t jal_proc_strclone_masked_tag(pfile_proc_t *orig,
     const char    *tag;
     size_t         tlen;
 
-    if (!(mask & (1UL << mi))) {
+    if (!(mask & ((size_t) 1 << mi))) {
       continue;
     }
     mdef = variable_def_member_def_get(mbr);
@@ -1657,7 +1657,7 @@ static boolean_t jal_proc_strclone_masked_tag(pfile_proc_t *orig,
 }
 
 static void jal_proc_strclone_tag_fix(pfile_t *pf, pfile_proc_t *orig,
-    cmd_t head, unsigned long mask)
+    cmd_t head, size_t mask)
 {
   cmd_t cmd;
 
@@ -1717,11 +1717,11 @@ static value_t jal_proc_strclone_param_by_tag(pfile_proc_t *clone,
  * definition has no count member for a re-flavored formal).  The command is
  * replaced in place. */
 static boolean_t jal_proc_strclone_passon_one(pfile_t *pf,
-    pfile_proc_t *orig, pfile_proc_t *clone, unsigned long mask, cmd_t cmd)
+    pfile_proc_t *orig, pfile_proc_t *clone, size_t mask, cmd_t cmd)
 {
   pfile_proc_t *callee;
   pfile_proc_t *cclone;
-  unsigned long cmask;
+  size_t cmask;
   value_t       procv;
   value_t       cv;
   value_t      *params;
@@ -1770,10 +1770,10 @@ static boolean_t jal_proc_strclone_passon_one(pfile_t *pf,
     drop = BOOLEAN_FALSE;
     nval = params ? params[ci] : VALUE_NONE;
     if (((ci + 1) < JAL_PROC_STRCLONE_MASK_BITS)
-        && (cmask & (1UL << (ci + 1)))) {
+        && (cmask & ((size_t) 1 << (ci + 1)))) {
       drop = BOOLEAN_TRUE;          /* the count of a re-flavored formal */
     }
-    if (nval && (cmask & (1UL << ci))) {
+    if (nval && (cmask & ((size_t) 1 << ci))) {
       /* the actual is a copy of the caller's formal: hand the clone's own
        * (string) formal instead -- the copied view variable is dead once
        * the call stops using it */
@@ -1818,7 +1818,7 @@ static boolean_t jal_proc_strclone_passon_one(pfile_t *pf,
 
 /* re-route every pass-on call in the duplicated body [head, tail] */
 static boolean_t jal_proc_strclone_passon_fix(pfile_t *pf,
-    pfile_proc_t *orig, pfile_proc_t *clone, unsigned long mask,
+    pfile_proc_t *orig, pfile_proc_t *clone, size_t mask,
     cmd_t head, cmd_t tail)
 {
   cmd_t cmd;
@@ -1870,7 +1870,7 @@ static boolean_t jal_proc_strclone_passon_fix(pfile_t *pf,
  *   back to the payload view or the refusal
  */
 static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
-    unsigned long mask)
+    size_t mask)
 {
   pfile_proc_t          *proc;
   pfile_proc_strclone_t *node;
@@ -1901,7 +1901,16 @@ static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
     pfile_log_syserr(pf, ENOMEM);
     return PFILE_PROC_NONE;
   }
-  sprintf(name, "_strp_%s_%lx", tag, mask);
+#if defined(__SIZEOF_SIZE_T__) && (__SIZEOF_SIZE_T__ > 4) \
+    && defined(__SIZEOF_LONG__) && (__SIZEOF_LONG__ < 8)
+  /* LLP64: the mask is pointer-sized but unsigned long is 32 bits, so
+   * print both halves -- a truncated name could collide two variants */
+  sprintf(name, "_strp_%s_%08lx%08lx", tag,
+      (unsigned long) (mask >> 32),
+      (unsigned long) (mask & 0xffffffffUL));
+#else
+  sprintf(name, "_strp_%s_%lx", tag, (unsigned long) mask);
+#endif
   def = jal_proc_strclone_def(pf, orig, mask);
   if (VARIABLE_DEF_NONE == def) {
     FREE(name);
@@ -2447,11 +2456,11 @@ static unsigned jal_byref_signed_bit(variable_def_t def)
     ? BYREF_TAG_SIGNED : 0;
 }
 
-/* Hidden byref type tag: size/type code + STRING/ARRAY/POINTER/SIGNED.
+/* Hidden byref type tag: size/type code + STRING/ARRAY/SIGNED.
  * Computed from the ACTUAL's type before the call-site view rewrites the
  * value.  An array carries its element code + ARRAY; a pointer carries its
- * pointee code + POINTER; a pointer-to-string is marshalled as a string
- * actual and therefore carries STRING only. */
+ * pointee code, because the formal aliases the pointee: a pointer-to-byte is
+ * a byte view and a pointer-to-string a string. */
 static unsigned jal_call_byref_tag(value_t val)
 {
   variable_t            av;
@@ -2476,8 +2485,7 @@ static unsigned jal_call_byref_tag(value_t val)
       if (mbr) {
         def = jal_byref_scalar_def(variable_def_member_def_get(mbr));
       }
-      return BYREF_TAG_POINTER | jal_byref_type_code(def)
-        | jal_byref_signed_bit(def);
+      return jal_byref_type_code(def) | jal_byref_signed_bit(def);
     }
     if (variable_is_array(av)) {
       def = 0;
@@ -2550,9 +2558,65 @@ static value_t jal_call_byref_pointer_count(pfile_t *pf, variable_def_t def,
   return ct_val;
 }
 
+/* A formal passed on to a callee that writes through the receiving formal
+ * is itself stored through, so the caller's const check sees the write. */
+static void jal_call_formal_store_note(pfile_t *pf, variable_def_t def,
+    size_t ii, value_t val, value_t call_val)
+{
+  pfile_proc_t *callee;
+  pfile_proc_t *me;
+  variable_t    av;
+  variable_t    fvar = VARIABLE_NONE;
+  boolean_t     writes;
+  size_t        ct;
+  size_t        pi;
+
+  if (!val || !call_val
+      || (VARIABLE_DEF_TYPE_FUNCTION != value_type_get(call_val))) {
+    return;
+  }
+  callee = value_proc_get(call_val);
+  if (!callee || (PFILE_PROC_NONE == callee) || (0 == ii)
+      || (ii > pfile_proc_param_ct_get(callee))) {
+    return;
+  }
+  {
+    value_t fval = pfile_proc_param_get(callee, ii);
+
+    fvar = fval ? value_variable_get(fval) : VARIABLE_NONE;
+  }
+  writes = variable_def_flag_test(def, VARIABLE_DEF_FLAG_OUT)
+    || (fvar && (VARIABLE_NONE != fvar)
+        && jal_string_formal_stored_get(callee, fvar));
+  if (!writes) {
+    return;
+  }
+  av = value_variable_get(val);
+  if (!av || (VARIABLE_NONE == av)) {
+    return;
+  }
+  me = pfile_proc_active_get(pf);
+  if (!me || (PFILE_PROC_NONE == me)) {
+    return;
+  }
+  ct = pfile_proc_param_ct_get(me);
+  while (av && (VARIABLE_NONE != av)) {
+    for (pi = 0; pi < ct; pi++) {
+      value_t    pval = pfile_proc_param_get(me, pi);
+      variable_t pvar = pval ? value_variable_get(pval) : VARIABLE_NONE;
+
+      if (pvar && (VARIABLE_NONE != pvar) && (pvar == av)) {
+        jal_string_formal_store_note(pf, pvar);
+        return;
+      }
+    }
+    av = variable_master_get(av);
+  }
+}
+
 /* OUT formal: a PUT procedure (its 'put is called after the callee
  * returns, value in tow) or a plain lvalue */
-static void jal_call_out_param_parse(pfile_t *pf, const char *ptr, variable_def_t def, size_t ii, size_t param_ct, value_t *parms, value_t *put_parms, boolean_t need_ct, boolean_t need_tag, value_t call_val, unsigned long *clone_mask)
+static void jal_call_out_param_parse(pfile_t *pf, const char *ptr, variable_def_t def, size_t ii, size_t param_ct, value_t *parms, value_t *put_parms, boolean_t need_ct, boolean_t need_tag, value_t call_val, size_t *clone_mask)
 {
   value_t val;
   boolean_t str_refused = BOOLEAN_FALSE;
@@ -2616,6 +2680,7 @@ static void jal_call_out_param_parse(pfile_t *pf, const char *ptr, variable_def_
       || jal_parse_subscript(pf, &val, NULL))
       ; /* null body */
   }
+  jal_call_formal_store_note(pf, def, ii, val, call_val);
   if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_BYREF)) {
     value_t view;
 
@@ -2695,10 +2760,11 @@ static void jal_call_out_param_parse(pfile_t *pf, const char *ptr, variable_def_
       && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_STRING)
       && variable_def_flag_test(def, VARIABLE_DEF_FLAG_OPENARRAY)
       && (jal_string_is_dynamic(val) || jal_string_pointer_is(val))
-      && clone_mask && (ii < JAL_PROC_STRCLONE_MASK_BITS)
+      && clone_mask
       && call_val
       && (VARIABLE_DEF_TYPE_FUNCTION == value_type_get(call_val))) {
     pfile_proc_t *callee = value_proc_get(call_val);
+    boolean_t     eligible;
     boolean_t     stored;
 
     /* read-only formals keep the payload view: the clone wrapper would be
@@ -2709,8 +2775,25 @@ static void jal_call_out_param_parse(pfile_t *pf, const char *ptr, variable_def_
         && (ii > 0) && (ii <= pfile_proc_param_ct_get(callee))
         && jal_string_formal_stored_get(callee,
              value_variable_get(pfile_proc_param_get(callee, ii))));
+    eligible = stored && jal_proc_strclone_eligible(callee);
 
-    if (stored && jal_proc_strclone_eligible(callee)) {
+    if (eligible && (ii >= JAL_PROC_STRCLONE_MASK_BITS)) {
+      /* The mask names the formal's DEFINITION MEMBER, and a formal past
+       * the mask's last bit cannot be re-flavored.  Falling through to the
+       * payload view would silently drop the append rule (the generic
+       * body's store at COUNT writes past the string and COUNT never
+       * changes), so refuse the shape instead of compiling it. */
+      pfile_log(pf, PFILE_LOG_ERR,
+          "cannot pass the string %s to `%s`: too many parameters for the "
+          "string clone (member %u is past the %u-member mask; about 31 "
+          "open-array formals fit)",
+          value_name_get(val),
+          callee ? pfile_proc_tag_get(callee) : "?",
+          (unsigned) ii, (unsigned) JAL_PROC_STRCLONE_MASK_BITS);
+      value_release(val);
+      val = VALUE_NONE;
+      str_refused = BOOLEAN_TRUE;
+    } else if (eligible) {
       value_t    fval = VALUE_NONE;
       variable_t fvar = VARIABLE_NONE;
 
@@ -2727,7 +2810,7 @@ static void jal_call_out_param_parse(pfile_t *pf, const char *ptr, variable_def_
       if (!jal_string_grow_aliases_other(callee, fvar, val)
           && (!variable_def_flag_test(def, VARIABLE_DEF_FLAG_BYREF)
             || pfile_proc_flag_test(callee, PFILE_PROC_FLAG_BYREF_CLONE))) {
-        *clone_mask |= (1UL << ii);
+        *clone_mask |= ((size_t) 1 << ii);
         str_cloned = BOOLEAN_TRUE;
         if (jal_string_pointer_is(val)) {
           /* the clone's formal is a string handle: pass the designated
@@ -2998,8 +3081,13 @@ static value_t jal_call_byref_scalar_view(pfile_t *pf, value_t actual)
        * open-array type check */
       return VALUE_NONE;
     }
-    /* the array def's size is already its total byte size */
-    total = (unsigned long) variable_sz_get(av);
+    /* the value's own size is the array's total byte size for a whole
+     * array and the element size for a subscripted actual (buf[i]) --
+     * the view aliases exactly the element the caller named */
+    total = (unsigned long) value_byte_sz_get(actual);
+    if (0 == total) {
+      total = (unsigned long) variable_sz_get(av);
+    }
     if (total > 255) {
       return VALUE_NONE;
     }
@@ -3009,7 +3097,10 @@ static value_t jal_call_byref_scalar_view(pfile_t *pf, value_t actual)
       /* a bit is one packed bit, not a writable byte view */
       return VALUE_NONE;
     }
-    sz = variable_sz_get(av);
+    sz = value_byte_sz_get(actual);
+    if (0 == sz) {
+      sz = variable_sz_get(av);
+    }
     if ((1 != sz) && (2 != sz) && (4 != sz) && (8 != sz) && (16 != sz)) {
       pfile_log(pf, PFILE_LOG_ERR,
           "byref of a %lu-byte scalar is not supported: pass an array",
@@ -3041,6 +3132,16 @@ static value_t jal_call_byref_scalar_view(pfile_t *pf, value_t actual)
   }
   variable_master_set(value_variable_get(buf), av);
   variable_base_set(value_variable_get(buf), 0, 0);
+  /* a subscripted actual (buf[i]) names one element, not the array start:
+   * carry the element offset on the view value so the call's address
+   * computation lands on that element (constant or runtime index) */
+  {
+    value_t bofs = value_baseofs_get(actual);
+
+    if (bofs) {
+      value_baseofs_set(buf, bofs);
+    }
+  }
   return buf;
 }
 
@@ -3079,6 +3180,34 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
         "a dynamic string cannot be passed to an open array formal "
         "(e.g. `byte in arr[]`): use `byref in arr[]`");
   }
+  /* A const actual is a lookup table in ROM.  Passing it to a formal the
+   * callee stores through would write ROM (jalv2 refuses this as an
+   * assignment to a lookup table), so refuse at the call site.  A
+   * read-only callee still takes the const table. */
+  if (val
+      && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(def))
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_IN)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_OUT)
+      && value_is_const(val)
+      && (value_is_array(val) || value_is_pointer(val))
+      && call_val
+      && (VARIABLE_DEF_TYPE_FUNCTION == value_type_get(call_val))) {
+    pfile_proc_t *callee = value_proc_get(call_val);
+
+    if (callee && (PFILE_PROC_NONE != callee) && (ii > 0)
+        && (ii <= pfile_proc_param_ct_get(callee))) {
+      value_t    fval = pfile_proc_param_get(callee, ii);
+      variable_t fvar = fval ? value_variable_get(fval) : VARIABLE_NONE;
+
+      if (fvar && (VARIABLE_NONE != fvar)
+          && jal_string_formal_stored_get(callee, fvar)) {
+        pfile_log(pf, PFILE_LOG_ERR,
+          "cannot pass the const array %s to a formal the callee writes "
+          "through", value_name_get(val));
+      }
+    }
+  }
+  jal_call_formal_store_note(pf, def, ii, val, call_val);
   if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_BYREF)) {
     value_t view;
 
@@ -3152,12 +3281,24 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
    * temp byte buffer, and remember the runtime length for the hidden count
    * parameter (the buffer capacity would over-report).  The pointer shape
    * marshals the string it DESIGNATES: the coercion reads the handle
-   * fields through the pointer (`jal_string_pointer_is`). */
+   * fields through the pointer (`jal_string_pointer_is`).
+   *
+   * A `byref in` formal is a REFERENCE: it must alias the caller's payload,
+   * never a copy.  When the payload view is unavailable (the callee may
+   * reallocate the string, the callee is not fully known, or the core
+   * cannot view the heap) the call is refused instead of falling back to the
+   * snapshot.  Value array formals (e.g. `byte in str[]`) keep the
+   * snapshot. */
   if (val
       && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(def))
       && (value_dflag_test(val, VARIABLE_DEF_FLAG_STRING)
           || jal_string_pointer_is(val))) {
     boolean_t by_ref = BOOLEAN_FALSE;
+    boolean_t byref_in_only;
+
+    byref_in_only = variable_def_flag_test(def, VARIABLE_DEF_FLAG_BYREF)
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_IN)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_OUT);
 
 #if JALV2_STRING_ARG_BYREF
     /* An IN-only open byte-array formal can read the string's PAYLOAD in
@@ -3166,9 +3307,9 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
      * source string: its body must be parsed already (a forward call is
      * treated as unsafe) and it must not (transitively) reallocate a heap
      * string.  `in out`/`out` use the same gate with the payload VIEW
-     * (docs/fixes/2026/fix_string_arg_view.md); a tainted callee on the IN side keeps
-     * the snapshot -- the check is that the callee cannot invalidate the
-     * bytes, not that it does not write.
+     * (docs/fixes/2026/fix_string_arg_view.md); a byref IN formal refuses
+     * rather than snapshotting, while a value array formal keeps the
+     * snapshot.
      */
     if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_IN)
         && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_OUT)
@@ -3203,8 +3344,8 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
           /* LARGER heap (2026-11-05, docs/fixes/2026/fix_string_arg_view.md): the
            * payload VIEW -- the heap array + a staged base offset into the
            * formal's runtime chunk map on FSR0 cores, the payload pointer
-           * on flat 32-bit targets, VALUE_NONE (snapshot fallback) on a
-           * classic 14-bit core.  This retires the old "keep the snapshot
+           * on flat 32-bit targets, VALUE_NONE (refused for a byref formal)
+           * on a classic 14-bit core.  This retires the old "keep the snapshot
            * above 64 bytes" cap: holed heaps now read in place too. */
           pptr = jal_string_arg_payload_view(pf, val, &len);
         }
@@ -3218,7 +3359,14 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
       }
     }
 #endif
-    if (!by_ref) {
+    if (!by_ref && byref_in_only) {
+      pfile_log(pf, PFILE_LOG_ERR,
+        "cannot pass the string %s by reference: the callee may reallocate "
+        "it or a byref string view is not available here; copy the text into "
+        "a local array first", value_name_get(val));
+      value_release(val);
+      val = VALUE_NONE;
+    } else if (!by_ref) {
       value_t sbuf = jal_string_arg_byte_array(pf, val);
 
       if (sbuf) {
@@ -3657,7 +3805,7 @@ static value_t jal_parse_call_impl(pfile_t *pf, value_t call_val,
   const char           *param_open;
   const char           *param_close;
   size_t                ii;
-  unsigned long         clone_mask = 0;
+  size_t                clone_mask = 0;
 
   is_put = flags & JAL_PARSE_CALL_FLAG_PUT;
   assert((VALUE_NONE == call_val)
@@ -3879,10 +4027,10 @@ static value_t jal_parse_call_impl(pfile_t *pf, value_t call_val,
            * slot ci+1 is masked. */
           drop = BOOLEAN_FALSE;
           if (((ci + 1) < JAL_PROC_STRCLONE_MASK_BITS)
-              && (clone_mask & (1UL << (ci + 1)))) {
+              && (clone_mask & ((size_t) 1 << (ci + 1)))) {
             drop = BOOLEAN_TRUE;
           } else if (((ci + 2) < JAL_PROC_STRCLONE_MASK_BITS)
-              && (clone_mask & (1UL << (ci + 2)))
+              && (clone_mask & ((size_t) 1 << (ci + 2)))
               && jal_proc_strclone_member_byref(callee, ci + 2)) {
             /* a byref formal's [_count, _tag, pointer] triple: drop the
              * count slot too (ci+2 is the masked pointer) */

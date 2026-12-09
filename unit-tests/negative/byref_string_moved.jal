@@ -1,0 +1,14 @@
+-- negative: a byref string is a reference; a callee that may move it is refused
+include 16f877
+
+pragma target string_heap_size 64
+
+var string s
+
+procedure mut(byref in v[]) is
+   s = s & "!"
+   porta = v[0]
+end procedure
+
+s = "abc"
+mut(s)

@@ -1,0 +1,56 @@
+-- ------------------------------------------------------
+-- Title: 16F887 gpsim witness: byref subscript actual
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    A byref formal is a raw byte view of the ACTUAL's storage.  When
+--    the actual is a subscript (`buf[ix]`) the view must alias that
+--    element: the call-site view used to drop the index and write
+--    `buf[0]` instead.  Reads resolve the same way; the constant-index
+--    case is pinned too.
+--
+-- @gpsim_validate begin
+-- steps: 60000
+-- frequency_hz: auto
+-- expect byte v__check_step 3
+-- expect byte v_buf 0x00
+-- expect byte v_buf+1 0x00
+-- expect byte v_buf+2 0x22
+-- expect byte v_buf+3 0x33
+-- expect byte v_got 0x22
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte buf[4] = { 0, 0, 0, 0 }
+var volatile byte ix = 2
+var volatile byte got = 0
+
+procedure set_buf(byref out arr[], byte in val) is
+   arr[0] = val
+end procedure
+
+procedure get_buf(byref in arr[]) is
+   got = arr[0]
+end procedure
+
+-- runtime index: buf[ix] is byte 2
+set_buf(buf[ix], 0x22)
+if buf[2] == 0x22 then
+   regression_checkpoint()
+end if
+
+-- the read view resolves the same element
+get_buf(buf[ix])
+if got == 0x22 then
+   regression_checkpoint()
+end if
+
+-- constant index: buf[3] is byte 3
+set_buf(buf[3], 0x33)
+if buf[3] == 0x33 then
+   regression_checkpoint()
+end if

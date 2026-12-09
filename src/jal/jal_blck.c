@@ -1369,19 +1369,30 @@ static void jal_assign_lvalue_parse(jal_assign_ctx_t *ctx)
 
       ct = (proc && (PFILE_PROC_NONE != proc))
         ? pfile_proc_param_ct_get(proc) : 0;
-      for (ii = 0; ii < ct; ii++) {
-        value_t    pval = pfile_proc_param_get(proc, ii);
-        variable_t pvar = pval ? value_variable_get(pval)
-          : VARIABLE_NONE;
+      /* an `at` overlay over the formal is the same store: walk the
+       * master chain to the formal */
+      while (tvar && (VARIABLE_NONE != tvar)) {
+        boolean_t hit = BOOLEAN_FALSE;
 
-        if (pvar && (VARIABLE_NONE != pvar) && (pvar == tvar)
-            && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(
-                  value_def_get(pval)))
-            && variable_def_flag_test(value_def_get(pval),
-                 VARIABLE_DEF_FLAG_OPENARRAY)) {
-          jal_string_formal_store_note(pf, pvar);
+        for (ii = 0; ii < ct; ii++) {
+          value_t    pval = pfile_proc_param_get(proc, ii);
+          variable_t pvar = pval ? value_variable_get(pval)
+            : VARIABLE_NONE;
+
+          if (pvar && (VARIABLE_NONE != pvar) && (pvar == tvar)
+              && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(
+                    value_def_get(pval)))
+              && variable_def_flag_test(value_def_get(pval),
+                   VARIABLE_DEF_FLAG_OPENARRAY)) {
+            jal_string_formal_store_note(pf, pvar);
+            hit = BOOLEAN_TRUE;
+            break;
+          }
+        }
+        if (hit) {
           break;
         }
+        tvar = variable_master_get(tvar);
       }
     }
   }

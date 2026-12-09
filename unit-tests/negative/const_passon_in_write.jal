@@ -1,0 +1,14 @@
+-- negative: a formal passed on to a writing `in` formal is stored through
+include 16f877
+
+const byte K[4] = {1, 2, 3, 4}
+
+procedure r(byte in arr[]) is
+   arr[0] = 1
+end procedure
+
+procedure p(byte in arr[]) is
+   r(arr)
+end procedure
+
+p(K)

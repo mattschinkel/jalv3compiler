@@ -1,0 +1,85 @@
+-- ------------------------------------------------------
+-- Title: ESP32 byref scalar view — writes alias the named storage
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    A scalar actual passed to `byref out arr[]` must be written in
+--    place: the `_byrefargN` view aliases the actual's bytes (base 0 on
+--    the view resolves through the master).  Covers a byte, a word, a
+--    whole array and a subscripted actual `buf[i]` -- the element case
+--    used to drop the index and write `buf[0]`.
+--
+-- @sim_validate begin
+-- machine: esp32
+-- duration_s: 6.0
+-- icount: 6
+-- expect byte v__check_step 5
+-- expect word_le v_ww 0x1234
+-- expect byte v_bb 42
+-- expect byte v_buf 7
+-- expect byte v_buf+2 9
+-- expect byte v_kc_read 7
+-- @sim_validate end
+-- ------------------------------------------------------
+
+include regression_esp32_device
+include regression_esp32
+include esp32_xtensa_lx6
+
+pragma target clock 240_000_000
+pragma target OSC      PLL
+
+include esp32_clock
+esp32_clock_init()
+
+var volatile word ww = 0
+var volatile byte bb = 0
+var volatile byte buf[4] = { 0, 0, 0, 0 }
+var volatile byte ix = 2
+var volatile byte kc_read = 0
+const byte KC = 7
+
+procedure set_ww(byref out arr[]) is
+   arr[0] = 0x34
+   arr[1] = 0x12
+end procedure
+
+procedure set_bb(byref out arr[]) is
+   arr[0] = 42
+end procedure
+
+procedure set_buf(byref out arr[], byte in val) is
+   arr[0] = val
+end procedure
+
+procedure get_byte(byref in arr[]) is
+   kc_read = arr[0]
+end procedure
+
+set_ww(ww)
+if ww == 0x1234 then
+   regression_checkpoint()
+end if
+
+set_bb(bb)
+if bb == 42 then
+   regression_checkpoint()
+end if
+
+set_buf(buf, 7)
+if buf[0] == 7 then
+   regression_checkpoint()
+end if
+
+-- the subscripted actual names buf[2], not the array start
+set_buf(buf[ix], 9)
+if buf[2] == 9 then
+   regression_checkpoint()
+end if
+
+-- a folded const scalar actual: the view must point at its bytes
+get_byte(KC)
+if kc_read == 7 then
+   regression_checkpoint()
+end if

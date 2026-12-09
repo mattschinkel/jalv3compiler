@@ -19,10 +19,10 @@
       <codeph>_is_dword()</codeph>, <codeph>_is_qword()</codeph>,
       <codeph>_is_oword()</codeph>, <codeph>_is_float()</codeph>, their
       signed <codeph>_is_s*()</codeph> forms, the kind tests
-      <codeph>_is_string()</codeph>, <codeph>_is_array()</codeph> and
-      <codeph>_is_pointer()</codeph>, and the matching
-      <codeph>_is_*_array()</codeph> / <codeph>_is_*_pointer()</codeph>
-      element and pointee tests.</p>
+      <codeph>_is_string()</codeph> and <codeph>_is_array()</codeph>, and the
+      matching <codeph>_is_*_array()</codeph> element tests. A pointer actual
+      is tested by its pointee type (a byte pointer by
+      <codeph>_is_byte()</codeph>); there is no pointer-kind predicate.</p>
 
       <p>The full predicate table and the byref syntax are in
       <xref href="byref.dita"/>.</p>

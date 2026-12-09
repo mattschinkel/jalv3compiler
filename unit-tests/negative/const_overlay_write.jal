@@ -1,0 +1,11 @@
+-- negative: an `at` overlay store counts as writing through the const actual
+include 16f877
+
+const byte K[4] = {1, 2, 3, 4}
+
+procedure p(byte in arr[]) is
+   var byte b at arr
+   b = 1
+end procedure
+
+p(K)

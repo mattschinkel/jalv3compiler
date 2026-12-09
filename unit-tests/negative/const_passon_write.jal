@@ -1,0 +1,14 @@
+-- negative: a formal passed on to a writing `out` formal is stored through
+include 16f877
+
+const byte K[4] = {1, 2, 3, 4}
+
+procedure q(byte out arr[]) is
+   arr[0] = 1
+end procedure
+
+procedure p(byte in arr[]) is
+   q(arr)
+end procedure
+
+p(K)

@@ -1,0 +1,12 @@
+-- negative: there is no pointer-kind predicate; a pointer view tests its pointee
+include 16f877
+
+procedure probe(byref in a[]) is
+   if _is_pointer() then
+      porta = 1
+   end if
+end procedure
+
+var byte b
+
+probe(b)
