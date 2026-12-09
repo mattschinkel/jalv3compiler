@@ -9,26 +9,48 @@
 # is never executed silently rots -- two of them had already broken
 # (stale sample/include paths) before this runner was added.
 #
-# Usage: unit-tests/run_compile_pin_tests.sh [compiler]
+# Usage: unit-tests/run_compile_pin_tests.sh [--compile-only] [compiler]
 # Exit:  0 = every pin passed, 1 = at least one pin failed/missing.
 #
+# --compile-only skips the four groups that execute gpsim / QEMU.  The CI
+# runner has no simulators (they stay local by design), so its pin step uses
+# this mode; a developer box runs the whole set.
+#
 # The compiler defaults to bin/beta/jalv3-x86-64; the gate runner passes its
-# pinned compiler snapshot so a mid-run rebuild cannot mix binaries.
+# pinned compiler snapshot so a mid-run rebuild cannot mix binaries.  A
+# relative path is made absolute here because several pin scripts `cd` into a
+# scratch directory before invoking the compiler.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CC="${1:-$ROOT/bin/beta/jalv3-x86-64}"
+CC="$ROOT/bin/beta/jalv3-x86-64"
+compile_only=0
+for arg in "$@"; do
+  case "$arg" in
+    --compile-only) compile_only=1 ;;
+    *)              CC="$arg" ;;
+  esac
+done
+if [[ "$CC" != /* ]]; then
+  CC="$(cd "$(dirname "$CC")" && pwd)/$(basename "$CC")" || exit 2
+fi
 PIN_TIMEOUT="${JALV2_PIN_TIMEOUT:-600}"
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jalv2_pins-XXXXXX")"
 trap 'rm -rf "$LOG_DIR"' EXIT
 
 fails=()
 checked=0
+skipped=0
 
 if [[ ! -x "$CC" ]]; then
   echo "error: compiler not executable: $CC" >&2
   exit 2
 fi
+
+skip_runtime() { # name
+  echo "skip $1 (runtime gate; --compile-only)"
+  skipped=$((skipped + 1))
+}
 
 report() { # name log rc
   local name="$1" log="$2" rc="$3"
@@ -88,17 +110,17 @@ run_movlb() {
   report "skip_verify_movlb" "$log" "$?"
 }
 
-# GATE MODE (T3): every baseline pin starts ENGINE-OFF, so an ambient
-# JALV2_FAT_POINTERS (e.g. while measuring the default flip) cannot change a
-# baseline.  Mode-specific pins set their own value per command; the gate
-# below asserts the baseline scripts each state their mode.
-JALV2_FAT_POINTERS=0
-export JALV2_FAT_POINTERS
+# GATE MODE (2026-11-24): the fat-pointer engine is the default and the
+# JALV2_FAT_POINTERS=0 rollback is being retired, so every baseline pin must
+# run in the engine's own mode.  No baseline script may pin the retired
+# switch: an ambient value would either be ignored (silent) or warn, and the
+# baseline would not state why its expectations are what they are.
 for _s in test_openarray_chunked_pins.sh test_multibank_array_errors.sh \
           test_alloc_capacity.sh test_access_recipe.sh run_plan_gate.sh \
           run_access_matrix.sh core_feature_matrix.py; do
-  if ! grep -q 'JALV2_FAT_POINTERS' "$ROOT/unit-tests/$_s"; then
-    echo "FAIL: gate-mode pin (T3): $_s does not state JALV2_FAT_POINTERS" >&2
+  if grep -qE '^[[:space:]]*(export[[:space:]]+)?JALV2_FAT_POINTERS=' \
+      "$ROOT/unit-tests/$_s"; then
+    echo "FAIL: gate-mode pin: $_s still pins JALV2_FAT_POINTERS" >&2
     exit 2
   fi
 done
@@ -134,11 +156,18 @@ run_sh byref_ptr_wide            unit-tests/test_byref_ptr_wide.sh "$CC"
 run_py core_feature_matrix        unit-tests/core_feature_matrix.py --compiler "$CC"
 # Typed front-end semantic subscript layer (the retired JALV2_FRONT_IR
 # switch is gone; the layer is the only lowering): the clone witnesses run
-# under gpsim and must keep passing as the single-arm pin.
-run_sh front_ir_parity             unit-tests/test_front_ir_parity.sh "$CC"
-# The same sem-on runtime equivalence on the flat 32-bit (PIC32) back end.
-run_sh front_ir_pic32              unit-tests/test_front_ir_parity_pic32.sh "$CC"
-run_sh front_ir_esp32              unit-tests/test_front_ir_parity_esp32.sh "$CC"
+# under gpsim and must keep passing as the single-arm pin.  The next two are
+# the same runtime equivalence on the flat 32-bit (PIC32/ESP32) back ends.
+if [[ "$compile_only" -eq 0 ]]; then
+  run_sh front_ir_parity           unit-tests/test_front_ir_parity.sh "$CC"
+  run_sh front_ir_pic32            unit-tests/test_front_ir_parity_pic32.sh "$CC"
+  run_sh front_ir_esp32            unit-tests/test_front_ir_parity_esp32.sh "$CC"
+else
+  skip_runtime front_ir_parity
+  skip_runtime front_ir_pic32
+  skip_runtime front_ir_esp32
+fi
+run_sh asm_32bit                   unit-tests/test_asm_32bit_pin.sh "$CC"
 # The finer alias attribution: the distinct-global clone is allowed, the
 # same-string case is still refused.
 run_sh front_ir_clone_builtin      unit-tests/test_front_ir_clone_builtin.sh "$CC"
@@ -240,12 +269,29 @@ run_sh access_audit               unit-tests/test_access_audit.sh "$CC"
 # ENG S1: -explain-access / -dump-plan CLI validation (line grammar, path,
 # unreadable source, unwritable dump with atomic output, happy paths).
 run_sh access_cli                 unit-tests/test_access_cli.sh "$CC"
+# The -dev_options CLI: the '=' form works in every argument position,
+# including as the last argument, and the mode still refuses a missing,
+# empty or unknown sub-command without generating code.
+run_sh dev_options_cli            unit-tests/test_dev_options_cli.sh "$CC"
 # Phase 4: the ISR source bodies dispatch on QEMU and their negative
 # controls (mismatched CPU route, muted source, priority 0) do not.
-run_sh isr_source_wiring          unit-tests/test_isr_source_wiring.sh "$CC"
+if [[ "$compile_only" -eq 0 ]]; then
+  run_sh isr_source_wiring        unit-tests/test_isr_source_wiring.sh "$CC"
+else
+  skip_runtime isr_source_wiring
+fi
 # Phase 7: the string-clone eligibility decision after the body_pos
 # marker was deleted (forward/defined, guarded, empty, call-before-body).
 run_sh proc_clone_eligibility     unit-tests/test_proc_clone_eligibility.sh "$CC"
+# The clone's per-formal flavour mask: member-index bits (0x4 at 1 formal,
+# 0x400000000000 at 23, 0x4000000000000000 at 31) and the clean refusal
+# past the 64-bit mask (32 formals).  Runtime width: the ESP32 witness.
+run_sh string_clone_mask          unit-tests/test_string_clone_mask.sh "$CC"
+# The 24+ open-array formal data-layout collapse: the 24-formal frame's
+# shared placement once underflowed pic_blist_remove and left a phantom
+# free node, aliasing every global onto the heap at 0x0079.  Runtime:
+# sims/gpsim/18f4620_gpsim_openarray_{24,31}_formals.jal.
+run_sh openarray_24_layout        unit-tests/test_openarray_24_layout.sh "$CC"
 run_sh byref_tag_fold             unit-tests/test_byref_tag_fold.sh "$CC"
 run_sh byref_rmw_word             unit-tests/test_byref_rmw_word.sh "$CC"
 run_sh byref_return_refusal       unit-tests/test_byref_return_refusal.sh "$CC"
@@ -281,6 +327,9 @@ run_sh task_yield_scope            unit-tests/test_task_yield_scope.sh "$CC"
 run_sh cores_pragma                unit-tests/test_cores_pragma.sh "$CC"
 run_movlb
 run_py pic18_v6_access_bank        unit-tests/test_pic18_v6_access_bank.py --compiler "$CC"
+# Classic 14-bit JALV2_RP_CALL_CLEAR: exit clears are live, the float-divide
+# denormal arms survive the reachability walk, and selects drop not grow.
+run_py rp_call_clear               unit-tests/test_rp_call_clear.py --compiler "$CC"
 run_py esp32_sfr_bit_alignment    unit-tests/test_esp32_sfr_bit_alignment.py --compiler "$CC"
 run_py esp32_isr_cpu_int          unit-tests/test_esp32_isr_cpu_int.py --compiler "$CC"
 run_py esp32_sfr_bitfield         unit-tests/test_esp32_sfr_bitfield.py --compiler "$CC"
@@ -295,6 +344,10 @@ run_sh cli_hex_contract           unit-tests/test_cli_hex_contract.sh "$CC"
 
 # PIC32 implementation-defined shapes that QEMU cannot model
 run_py pic32_bootflash_fuses       unit-tests/test_pic32_bootflash_fuses.py --compiler "$CC"
+# One ascending 16-byte DEVCFG block, written exactly once, in every image
+# shape: the defaults used to sit beside the solved words at the same
+# addresses, descending (fix_pic32_devcfg_hex_records_20261127).
+run_py pic32_devcfg_hex_records    unit-tests/test_pic32_devcfg_hex_records.py --compiler "$CC"
 run_py pic32_isr_shapes            unit-tests/test_pic32_isr_shapes.py --compiler "$CC"
 run_py pic32_image_shape           unit-tests/test_pic32_image_shape.py --compiler "$CC"
 run_py pic32_pbclk                 unit-tests/test_pic32_pbclk.py --compiler "$CC"
@@ -327,6 +380,10 @@ run_py validate_exemptions         unit-tests/check_validate_exemptions.py
 # baseline exits 2). Every bug in docs/fixes/fix_unittests_*.md was a green harness
 # measuring nothing; this is the self-test that does not need a compiler.
 run_py harness_contract            unit-tests/test_harness_contract.py
+# Singleton function-value devirtualization: switch reported by -v, singleton
+# site loses its indirect branch, re-bound pointer refused, plain image
+# untouched, =0 behaves like unset.
+run_py alias_devirt                unit-tests/test_alias_devirt.py "$CC"
 # (test_pic32mx_clock_words.py is its own L1 gate in unit-tests/run_gates.sh.)
 
 echo ""
@@ -335,5 +392,9 @@ if [[ "${#fails[@]}" -gt 0 ]]; then
   printf '  failed: %s\n' "${fails[@]}"
   exit 1
 fi
-echo "RESULT: PASS ($checked pin groups)"
+if [[ "$skipped" -gt 0 ]]; then
+  echo "RESULT: PASS ($checked pin groups, $skipped runtime skipped)"
+else
+  echo "RESULT: PASS ($checked pin groups)"
+fi
 exit 0

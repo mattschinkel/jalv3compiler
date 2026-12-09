@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="d0e600" xml:lang="en-US">
+  <title>Diagnostics</title>
+
+  <body>
+    <p>These options report what the compiler decided about a program. They do
+    not change the generated code.</p>
+  </body>
+</topic>

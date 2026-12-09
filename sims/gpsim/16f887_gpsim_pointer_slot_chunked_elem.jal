@@ -27,6 +27,7 @@
 -- ----------------------------------------------------------------------------
 
 include 16f887
+pragma target WDT CONTROL
 var volatile byte big[200]
 var byte arr[8]
 var byte i

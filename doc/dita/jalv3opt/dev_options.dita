@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="d0e610" xml:lang="en-US">
+  <title>dev_options</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          -dev_options {mode}</codeblock>
+
+    <p>Developer mode; ordinary builds do not use it. The mode may follow as
+    the next argument or after '='. The only mode is <b>syntax</b>: parse the
+    source, build the initial p-code and run the pointer slot bind check, then
+    stop. No label fixup, p-code dump or code generation runs, so the outputs,
+    if they were named, stay empty. The outcome is reported on stderr.</p>
+  </body>
+</topic>

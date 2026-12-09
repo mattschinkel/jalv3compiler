@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="d0e604" xml:lang="en-US">
+  <title>explain-access</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          -[no-]explain-access {file}:{line}</codeblock>
+
+    <p>Prints the access decisions recorded for one source line: the site, the
+    variable, the plan kind and facts, the operation and the recipe, in
+    operand order. A line with no access prints
+    "no access at {file}:{line}" and is not an error.</p>
+
+    <p>{file} is split from {line} at the last ':', so a Windows drive letter
+    survives, and is matched against the source name as given on the command
+    line. {line} is a decimal in 1..65535.</p>
+  </body>
+</topic>

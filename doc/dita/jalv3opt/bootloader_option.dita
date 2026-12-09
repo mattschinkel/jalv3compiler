@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="d0e608" xml:lang="en-US">
+  <title>bootloader</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          -bootloader {addr}</codeblock>
+
+    <p>PIC32 targets: builds the program as an application for an external
+    bootloader, starting at {addr} (for example 0x9D000000). The option
+    overrides a source-level PRAGMA BOOTLOADER. {addr} is read in C notation
+    (0x for hex) and must lie in program flash (0x9D000000 or above). The
+    external bootloader is assumed to own the reset vector and the
+    configuration words, so the image carries no boot block and no fuses.
+    Classic cores reject the option.</p>
+  </body>
+</topic>

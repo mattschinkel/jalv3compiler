@@ -7,8 +7,20 @@
   <body>
     <p>Format:</p>
 
-    <codeblock>          -[no-]debug</codeblock>
+    <codeblock>          -[no-]debug [=keyword[,keyword...] | keyword [keyword...]]</codeblock>
 
-    <p>show debug information</p>
+    <p>Shows compiler debug information. With no keyword, general compiler
+    debugging is enabled, as in JALv2.</p>
+
+    <p>The keywords name the compiler-debugging options of the same name:
+    <b>stack</b> (stack-path trace on deep code), <b>varalloc</b> (variable
+    allocation log), <b>unkbase</b> (report operands whose base is unknown),
+    <b>compiler</b>, <b>pcode</b>, <b>codegen</b>, <b>emu</b>, <b>deadcode</b>
+    and <b>all</b>. They may follow the option as arguments or be attached
+    with '=' and separated with commas. -debug=all turns on the debug-output
+    flags and the stack trace; it does not change -codegen.</p>
+
+    <p>-no-debug clears the debug flags except -codegen, which keeps whatever
+    it was set to; -no-debug=keyword clears one keyword.</p>
   </body>
 </topic>

@@ -76,7 +76,10 @@ jobs:
             --compiler ./bin/beta/jalv3-x86-64 --jobs 4
 
       - name: Compile pins (diagnostics + implementation-defined codegen shapes)
-        run: unit-tests/run_compile_pin_tests.sh ./bin/beta/jalv3-x86-64
+        # CI has no gpsim / QEMU: those four pins are runtime gates and stay
+        # local.  The runner makes the relative compiler path absolute; the
+        # pin scripts cd into scratch dirs before invoking it.
+        run: unit-tests/run_compile_pin_tests.sh --compile-only ./bin/beta/jalv3-x86-64
 
       # The demo samples are compile-only in every gate (no runtime harness
       # touches them), so a compile sweep is their whole safety net.  It
@@ -170,9 +173,11 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: |
+          # unittests.py writes the report tree to unit-tests/Output_Current;
+          # it has no --output-dir option (an ignored one used to leave the
+          # failure artifact path empty).
           python3 unit-tests/unittests.py --current \
-            --compiler ./bin/beta/jalv3-x86-64-san --parallel 4 \
-            --output-dir tmp/asan_corpus
+            --compiler ./bin/beta/jalv3-x86-64-san --parallel 4
 
       # The scheduled run has no separate analyzer job (the push-time one is
       # skipped for schedule events), so the nightly carries it. Same gate,
@@ -195,5 +200,5 @@ jobs:
           name: nightly-failure-artifacts
           path: |
             tmp/fuzz_nightly
-            tmp/asan_corpus
+            unit-tests/Output_Current/full_output
           if-no-files-found: ignore

@@ -130,6 +130,14 @@ else
 fi
 
 # --- 5. the happy paths ---------------------------------------------------
+# The happy-path line is derived from the witness, not hard-coded: the `for`
+# line carries the loop's hidden `i = 0` assignment, so a witness header edit
+# must not silently break this pin.
+ACCESS_LINE="$(grep -n '^for 200 using i loop$' "$WITNESS" | cut -d: -f1)"
+if [ -z "$ACCESS_LINE" ]; then
+  fail "-explain-access witness marker missing" "$WITNESS"
+fi
+
 if run "$WORK/dump_ok.log" -dump-plan "$WORK/plan.log" "$WITNESS" \
     && [ -s "$WORK/plan.log" ] \
     && grep -q '^# program,' "$WORK/plan.log"; then
@@ -138,9 +146,9 @@ else
   fail "-dump-plan happy path" "$WORK/dump_ok.log"
 fi
 
-if run "$WORK/explain_ok.log" -explain-access "$WITNESS:37" "$WITNESS" \
-    && grep -q "access: program=$WITNESS line=37 " "$WORK/explain_ok.log"; then
-  echo "ok   -explain-access prints the decisions at line 37"
+if run "$WORK/explain_ok.log" -explain-access "$WITNESS:$ACCESS_LINE" "$WITNESS" \
+    && grep -q "access: program=$WITNESS line=$ACCESS_LINE " "$WORK/explain_ok.log"; then
+  echo "ok   -explain-access prints the decisions at line $ACCESS_LINE"
 else
   fail "-explain-access happy path" "$WORK/explain_ok.log"
 fi

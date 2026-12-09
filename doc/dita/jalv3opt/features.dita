@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="d0e612" xml:lang="en-US">
+  <title>features</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          -v | --features | /features</codeblock>
+
+    <p>Prints the effective JALV2_* feature switches (fat pointers, layout
+    trials, RP exit clears, access recorder, audit and coverage) and any
+    invalid-value warnings, then exits without compiling. The switches are
+    read from the environment; a program's pragma can override the pointer
+    width for one compile.</p>
+  </body>
+</topic>

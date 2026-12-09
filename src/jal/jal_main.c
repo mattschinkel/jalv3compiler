@@ -136,6 +136,7 @@ typedef enum {
 #define OPT_FLAG_NO_PREFIX   0x0002 /* allow "no-" prefix              */
 #define OPT_FLAG_WARN        0x0004 /* this starts '-W'                */
 #define OPT_FLAG_PFLAG       0x0008 /* twiddle a pflag                 */
+#define OPT_FLAG_INLINE      0x0010 /* accept -key=value, no "no-" form */
 typedef struct {
   opt_t       opt;
   const char *key;
@@ -163,12 +164,6 @@ static const opt_def_t opt_defs[] = {
       OPT_FLAG_PARAM | OPT_FLAG_NO_PREFIX, PFILE_FLAG_NONE},
   {opt_file_log, "log",
       "set the name of the log file (default is no file created)",
-      OPT_FLAG_PARAM | OPT_FLAG_NO_PREFIX, PFILE_FLAG_NONE},
-  {opt_dump_plan, "dump-plan",
-      "write the access-plan dump to {file}",
-      OPT_FLAG_PARAM | OPT_FLAG_NO_PREFIX, PFILE_FLAG_NONE},
-  {opt_explain_access, "explain-access",
-      "print the access decisions made for {file}:{line}",
       OPT_FLAG_PARAM | OPT_FLAG_NO_PREFIX, PFILE_FLAG_NONE},
   {opt_file_include_path, "s",
       "set the include path, elements seperated with ';'", 
@@ -199,7 +194,7 @@ static const opt_def_t opt_defs[] = {
       OPT_FLAG_NO_PREFIX | OPT_FLAG_PFLAG, PFILE_FLAG_MISC_CLEAR_BSS},
   {opt_misc_dev_options, "dev_options",
       "developer sub-commands (= or next argv): syntax = parse+pcode, pointer bind check, no dump/codegen",
-      OPT_FLAG_PARAM, PFILE_FLAG_NONE},
+      OPT_FLAG_PARAM | OPT_FLAG_INLINE, PFILE_FLAG_NONE},
   {opt_misc_quiet, "quiet",
       "disable/enable compile status updates",
       OPT_FLAG_NO_PREFIX | OPT_FLAG_PFLAG, PFILE_FLAG_MISC_QUIET},
@@ -213,6 +208,14 @@ static const opt_def_t opt_defs[] = {
   {opt_misc_fastmath, "fastmath",
       "use fast math",
       OPT_FLAG_NO_PREFIX | OPT_FLAG_PFLAG, PFILE_FLAG_MISC_FASTMATH},
+
+  {opt_none, 0, "--- Diagnostics ---", OPT_FLAG_NONE, PFILE_FLAG_NONE},
+  {opt_dump_plan, "dump-plan",
+      "write the access-plan dump to {file}",
+      OPT_FLAG_PARAM | OPT_FLAG_NO_PREFIX, PFILE_FLAG_NONE},
+  {opt_explain_access, "explain-access",
+      "print the access decisions made for {file}:{line}",
+      OPT_FLAG_PARAM | OPT_FLAG_NO_PREFIX, PFILE_FLAG_NONE},
 
   {opt_none, 0, "--- Warnings ---", OPT_FLAG_NONE, PFILE_FLAG_NONE},
   {opt_warn_all, "all",
@@ -864,6 +867,7 @@ int main(int argc, char **argv)
   ulong       loader_offset;
   ulong       bootaddr;
   ulong       files_disabled;
+  int         files_ok;
   char        hexb_final[2048];
   char        hexb_temp[2048];
   boolean_t   hex_atomic_pending;
@@ -963,6 +967,8 @@ int main(int argc, char **argv)
   }
   f_asm    = 0;
   f_hex    = 0;
+  f_lst    = 0;
+  f_log    = 0;
 
   hex_name = 0;
   asm_name = 0;
@@ -1073,7 +1079,7 @@ int main(int argc, char **argv)
           && (def->opt_flags & OPT_FLAG_PARAM)
           && !is_no
           /* -opt=value carries its parameter on the option itself (K5) */
-          && (!(def->opt_flags & OPT_FLAG_NO_PREFIX)
+          && (!(def->opt_flags & (OPT_FLAG_NO_PREFIX | OPT_FLAG_INLINE))
             || (0 == strchr(argv[arg_no - 1], '=')))) {
         fprintf(stderr, "Required parameter to %s is missing!\n",
             def->key);
@@ -1250,7 +1256,8 @@ int main(int argc, char **argv)
           } else {
             if (is_no) {
               files_disabled |= (1 << opt);
-            } else if (def && (def->opt_flags & OPT_FLAG_NO_PREFIX)
+            } else if (def
+                && (def->opt_flags & (OPT_FLAG_NO_PREFIX | OPT_FLAG_INLINE))
                 && (0 != strchr(argv[arg_no - 1], '='))) {
               /* -opt=value: the value rides on the option itself */
               *need = strchr(argv[arg_no - 1], '=') + 1;
@@ -1427,7 +1434,8 @@ int main(int argc, char **argv)
         memcpy(namebuf, jal_name, sz);
       }
     }
-    if (!err && !(files_disabled & (1 << opt_file_hex))) {
+    if (!err && !jal_dev_syntax_only
+        && !(files_disabled & (1 << opt_file_hex))) {
       if (0 != hex_atomic_paths_build(hexb_final, sizeof hexb_final,
             hexb_temp, sizeof hexb_temp, hex_name, sz,
             namebuf)) {
@@ -1448,18 +1456,30 @@ int main(int argc, char **argv)
         atexit(jal_hex_temp_cleanup);
       }
     }
-    if (!err
-        && (0 == file_open(&f_asm, asm_name, "wt", 
-          (files_disabled & (1 << opt_file_asm)) ? 0 : ".asm", sz, namebuf))
-        && (0 == file_open(&f_hex,
-          hex_atomic_pending ? hexb_temp : hex_name,
-          "wt",
-          hex_atomic_pending
-            ? 0
-            : ((files_disabled & (1 << opt_file_hex)) ? 0 : ".hex"),
-          sz, namebuf))
-        && (0 == file_open(&f_lst, lst_name, "wt", 0,      sz, namebuf))
-        && (0 == file_open(&f_log, log_name, "wt", 0,      sz, namebuf))) {
+    /* -dev_options syntax emits nothing, so it must not create or
+     * truncate the output targets either: they used to be opened here,
+     * before the mode was acted on, leaving an empty asm and an
+     * EOF-only hex in place of a previous image.  A named -log is still
+     * opened -- it carries the parse diagnostics. */
+    files_ok = 0;
+    if (!err) {
+      if (jal_dev_syntax_only) {
+        files_ok = (0 == file_open(&f_log, log_name, "wt", 0, sz, namebuf));
+      } else {
+        files_ok = (0 == file_open(&f_asm, asm_name, "wt", 
+            (files_disabled & (1 << opt_file_asm)) ? 0 : ".asm", sz, namebuf)
+          && (0 == file_open(&f_hex,
+            hex_atomic_pending ? hexb_temp : hex_name,
+            "wt",
+            hex_atomic_pending
+              ? 0
+              : ((files_disabled & (1 << opt_file_hex)) ? 0 : ".hex"),
+            sz, namebuf))
+          && (0 == file_open(&f_lst, lst_name, "wt", 0,      sz, namebuf))
+          && (0 == file_open(&f_log, log_name, "wt", 0,      sz, namebuf)));
+      }
+    }
+    if (files_ok) {
       result_t rc;
 
       if (!cod_name && !(files_disabled & (1 << opt_file_cod))) {
@@ -1612,7 +1632,7 @@ int main(int argc, char **argv)
     if (f_asm) {
       fclose(f_asm);
     }
-    if (err) {
+    if (err && !jal_dev_syntax_only) {
       if (!(pfile_flags & PFILE_FLAG_DEBUG_COMPILER) && !debug_sub) {
         file_remove(asm_name, ".asm", sz, namebuf);
       }

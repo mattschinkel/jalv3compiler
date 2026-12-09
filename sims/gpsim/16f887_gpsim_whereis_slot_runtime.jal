@@ -23,6 +23,7 @@
 -- ----------------------------------------------------------------------------
 
 include 16f887
+pragma target WDT CONTROL
 pragma target clock 4_000_000
 
 var volatile byte big[200]

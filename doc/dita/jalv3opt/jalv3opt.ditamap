@@ -10,7 +10,7 @@
     <critdates>
       <created date="2018-09-19"/>
 
-      <revised modified="2026-10-31"/>
+      <revised modified="2026-11-30"/>
     </critdates>
   </bookmeta>
 
@@ -43,9 +43,17 @@
 
     <topicref href="fastmath.dita"/>
 
+    <topicref href="qemu_hex.dita"/>
+
     <topicref href="quiet.dita"/>
 
     <topicref href="task.dita"/>
+  </chapter>
+
+  <chapter href="diagnostics.dita">
+    <topicref href="dump_plan.dita"/>
+
+    <topicref href="explain_access.dita"/>
   </chapter>
 
   <chapter href="bootloader.dita">
@@ -58,6 +66,8 @@
     <topicref href="rickpic.dita"/>
 
     <topicref href="loader18.dita"/>
+
+    <topicref href="bootloader_option.dita"/>
   </chapter>
 
   <chapter href="warnings.dita">
@@ -108,5 +118,9 @@
     <topicref href="compiler_emu.dita"/>
 
     <topicref href="compiler_deadcode.dita"/>
+
+    <topicref href="dev_options.dita"/>
+
+    <topicref href="features.dita"/>
   </chapter>
 </bookmap>

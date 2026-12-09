@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="d0e602" xml:lang="en-US">
+  <title>dump-plan</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          -[no-]dump-plan {file}</codeblock>
+
+    <p>Writes the pointer access-plan records to {file} as CSV. The option
+    turns the access recorder on, and the back end records one row per
+    planned pointer access. A program with no pointer accesses records
+    nothing, so no file is written. A {file} that cannot be opened is a
+    compile error.</p>
+
+    <p>The test suite's plan gate uses this option to diff the plans against
+    the committed baselines.</p>
+  </body>
+</topic>

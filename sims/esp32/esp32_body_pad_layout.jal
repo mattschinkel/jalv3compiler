@@ -1,0 +1,66 @@
+-- ------------------------------------------------------
+-- Title: ESP32 pad-layout witness — 96/116/128/160-byte gaps
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    Regression anchor for the ESP32 linear-allocator overlap class: a
+--    live byte plus four large byte arrays must all keep their own
+--    storage.  The class was first seen as `var byte pad[96]` corrupting
+--    `_check_step` because `regression.jal` has absolute `at` pins the
+--    linear allocator does not reserve; the sims now use
+--    `regression_esp32`, and this body keeps a pad at each size the
+--    investigation used (96/116/128/160) with a live sentinel.
+--
+-- @sim_validate begin
+-- machine: esp32
+-- duration_s: 6.0
+-- icount: 6
+-- expect byte v__check_step 4
+-- expect byte v__pad_live 0xa5
+-- @sim_validate end
+-- ------------------------------------------------------
+
+include regression_esp32_device
+include regression_esp32
+include esp32_xtensa_lx6
+
+pragma target clock 240_000_000
+pragma target OSC      PLL
+
+include esp32_clock
+esp32_clock_init()
+
+var volatile byte _pad_live = 0xa5
+var volatile byte _pad96[96]
+var volatile byte _pad116[116]
+var volatile byte _pad128[128]
+var volatile byte _pad160[160]
+procedure _fill(byref out arr[], byte in n) is
+   var byte i = 0
+
+   while i < n loop
+      arr[i] = i
+      i = i + 1
+   end loop
+end procedure
+
+_fill(_pad96, 96)
+if _pad96[95] == 95 & _pad_live == 0xa5 then
+   regression_checkpoint()
+end if
+
+_fill(_pad116, 116)
+if _pad116[115] == 115 & _pad_live == 0xa5 then
+   regression_checkpoint()
+end if
+
+_fill(_pad128, 128)
+if _pad128[127] == 127 & _pad_live == 0xa5 then
+   regression_checkpoint()
+end if
+
+_fill(_pad160, 160)
+if _pad160[159] == 159 & _pad_live == 0xa5 then
+   regression_checkpoint()
+end if

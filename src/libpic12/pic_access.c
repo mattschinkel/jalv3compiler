@@ -136,7 +136,6 @@ static const char *pic_access_action_name(unsigned action)
     case PIC_ACCESS_ACTION_PTR_READ_PTR:            return "PTR_READ_PTR";
     case PIC_ACCESS_ACTION_PTR_READ_LOOKUP:         return "PTR_READ_LOOKUP";
     case PIC_ACCESS_ACTION_PTR_READ_LINEAR:         return "PTR_READ_LINEAR";
-    case PIC_ACCESS_ACTION_ADDR_OF_SLOT:            return "ADDR_OF_SLOT";
     case PIC_ACCESS_ACTION_ASSIGN_PTR_CLASS:        return "ASSIGN_PTR_CLASS";
     case PIC_ACCESS_ACTION_ASSIGN_RUNTIME_PTR_CLASS:
       return "ASSIGN_RUNTIME_PTR_CLASS";
@@ -531,9 +530,8 @@ void pic_access_key_fill(const pic_access_plan_t *plan, unsigned operation,
   if (plan->runtime_ptr_class) {
     facts |= PIC_ACCESS_FACT_RUNTIME_PTR_CLASS;
   }
-  if (plan->fat_engine) {
-    facts |= PIC_ACCESS_FACT_FAT_ENGINE;
-  }
+  /* the fat engine is the only mode */
+  facts |= PIC_ACCESS_FACT_FAT_ENGINE;
   key->kind = (unsigned) plan->kind;
   key->operation = operation;
   key->facts = facts;
@@ -585,9 +583,9 @@ static const pic_access_recipe_t pic_access_recipes[] = {
     PIC_ACCESS_FACT_PTR_READ_CALL | PIC_ACCESS_FACT_PTR_PTR
       | PIC_ACCESS_FACT_PTR_LOOKUP,
     PIC_ACCESS_ACTION_PTR_READ_LINEAR, 0 },
-  /* address-of a chunked element: fold the element offset through the map */
-  { PIC_ACCESS_KIND_ANY, PIC_ACCESS_OP_ADDR_OF, PIC_ACCESS_FACT_AOP,
-    PIC_ACCESS_FACT_AOP, PIC_ACCESS_ACTION_ADDR_OF_SLOT, 0 },
+  /* ADDR_OF is retired: its only key was the classic pointer-slot fold
+   * (slot + chunked element + constant offset); the fat bind owns every
+   * slot store, so the row had no reachable key (see pic_access.h). */
   /* assign-family class predicates */
   { PIC_ACCESS_KIND_ANY, PIC_ACCESS_OP_ASSIGN_CLASS,
     PIC_ACCESS_FACT_RUNTIME_PTR_CLASS,
@@ -833,11 +831,16 @@ void pic_access_var_store(pfile_t *pf, variable_t var,
     grown = (pic_access_entry_t *) realloc(pic_access_var_entries,
         want * sizeof(pic_access_entry_t));
     if (pic_env_on("JALV2_ACCESS_STORE_FAULT")) {
-      /* A11/S1: act as if this realloc had failed */
+      /* A11/S1: act as if this realloc had failed.  A successful realloc
+       * has already consumed the old pointer (and may have returned the
+       * same address), so adopt the new block and let the failure path
+       * below free it exactly once.  Freeing 'grown' and then
+       * 'pic_access_var_entries' would double-free, or free a stale
+       * pointer when the block moved. */
       if (0 != grown) {
-        free(grown);
+        pic_access_var_entries = grown;
+        grown = 0;
       }
-      grown = 0;
     }
     if (0 == grown) {
       /* C4/S1: the dispatch-feeding store is fatal on allocation
@@ -934,11 +937,16 @@ void pic_access_plan_store(pfile_t *pf, const value_t val,
     grown = (pic_access_entry_t *) realloc(pic_access_entries,
         want * sizeof(pic_access_entry_t));
     if (pic_env_on("JALV2_ACCESS_STORE_FAULT")) {
-      /* A11/S1: act as if this realloc had failed */
+      /* A11/S1: act as if this realloc had failed.  A successful realloc
+       * has already consumed the old pointer (and may have returned the
+       * same address), so adopt the new block and let the failure path
+       * below free it exactly once.  Freeing 'grown' and then
+       * 'pic_access_entries' would double-free, or free a stale pointer
+       * when the block moved. */
       if (0 != grown) {
-        free(grown);
+        pic_access_entries = grown;
+        grown = 0;
       }
-      grown = 0;
     }
     if (0 == grown) {
       /* C4/S1: the dispatch-feeding store is fatal on allocation

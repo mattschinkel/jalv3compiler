@@ -18,6 +18,7 @@
 -- ----------------------------------------------------------------------------
 
 include 16f887
+pragma target WDT CONTROL
 var volatile byte big[200]
 var pointer p as var byte[200]
 var volatile byte cond
