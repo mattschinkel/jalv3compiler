@@ -63,6 +63,9 @@ sims/.simcache/
 demo_sample/old/
 demo_sample/backup/
 
+# gpsim flash-run logs written beside the samples by the sample-kit gate
+demo_sample/*.hex.flash.log
+
 # scratch / tooling
 tmp/
 .zcodeignore

@@ -7,23 +7,17 @@
 -- Description:
 --    Runtime float chain operands lower to the `_string_float_str`
 --    renderer call (48-byte out-buffer marshalling, parms[0] length).
---    Classic soft-float division is the documented ~1-ulp imprecision,
---    so 0.1 renders the 9-digit fallback: "x0.100000001" (12 chars)
---    and string(fv) is "0.100000001" (11).
+--    0.1 renders at its shortest round-trip form: "x0.1" (4 chars) and
+--    string(fv) = "0.1" (3); the 11-char "0.100000001" was the old
+--    fixed-9-digit render.  The rendered bytes are asserted here, not
+--    just the lengths.
 --
 -- @sim_validate begin
 -- duration_s: 8.0
 -- machine: pic32mx7-explorer16
--- expect byte v__check_step 2
--- expect byte v_fc_n1 4   ("x0.1" -- shortest round-trip, was 12)
+-- expect byte v__check_step 3
+-- expect byte v_fc_n1 4
 -- expect byte v_fc_n2 3
--- (cut 2-5: with IEEE float the round-trip check passes at the
--- SHORTEST form -- string(0.1) = "0.1" (3), matching the ESP32
--- twin; 11 was the old truncating-float render. NOTE: the third
--- rendered char is 0x01 not '1' -- a PRE-EXISTING MIPS defect in
--- the renderer's one-char-literal add inside this function context
--- (reproduces identically on the pre-float_alg compiler; works
--- standalone) -- backlog, see fix_float_alg_cuts_2_5.md)
 -- @sim_validate end
 --
 -- ------------------------------------------------------
@@ -46,6 +40,28 @@ procedure _run() is
    fc_n1 = COUNT(s)
    regression_checkpoint()
    fc_n2 = COUNT(t)
+   regression_checkpoint()
+   if s[0] != "x" then
+      _check_failed = true
+   end if
+   if s[1] != "0" then
+      _check_failed = true
+   end if
+   if s[2] != "." then
+      _check_failed = true
+   end if
+   if s[3] != "1" then
+      _check_failed = true
+   end if
+   if t[0] != "0" then
+      _check_failed = true
+   end if
+   if t[1] != "." then
+      _check_failed = true
+   end if
+   if t[2] != "1" then
+      _check_failed = true
+   end if
    regression_checkpoint()
    regression_pass_led_if_clean()
 end procedure

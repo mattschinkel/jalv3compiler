@@ -84,6 +84,17 @@ boolean_t pic_val_bank_same(pfile_t *pf, value_t val1, value_t val2)
 {
   boolean_t  rc;
 
+  /* TEST-ONLY HOOK, not a user switch: JALV2_TEST_SKIP_PAIR_BANK=1 pretends
+   * two single-bit values share a bank, so the compare idioms emit the
+   * adjacent-skip form even when the operands sit in different banks.  JAL
+   * cannot otherwise reach that shape (the same predicate gates the idioms),
+   * and it is the shape the nested-skip bank repair handles; exercised by
+   * unit-tests/test_skip_pair_bank_14h.sh. */
+  if (value_is_single_bit(val1) && value_is_single_bit(val2)
+      && pic_env_on("JALV2_TEST_SKIP_PAIR_BANK")) {
+    return BOOLEAN_TRUE;
+  }
+
   if (value_is_indirect(val1) 
       || value_is_indirect(val2)
       || pic_value_is_w(val1)

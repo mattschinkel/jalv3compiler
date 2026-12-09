@@ -135,6 +135,31 @@ void pic_code_list_insert(pfile_t *pf, pic_code_t pv, pic_code_t code)
 }
 
 
+/* A label can name any node, but a node carries one label: when a second
+ * label must live at the same address, insert a zero-word label node before
+ * the target. */
+void pic_code_list_insert_before(pfile_t *pf, pic_code_t at, pic_code_t code)
+{
+  pic_code_t prev;
+
+  UNUSED(pf);
+
+  assert(at);
+  assert(!pic_code_prev_get(code));
+  assert(!pic_code_next_get(code));
+
+  prev = pic_code_prev_get(at);
+  if (prev) {
+    pic_code_list_insert(pf, prev, code);
+    return;
+  }
+  pic_code_next_set(code, at);
+  pic_code_prev_set(at, code);
+  pic_code_lst.head = code;
+  pic_code_lst.ct++;
+  pic_code_list_check(pf);
+}
+
 void pic_code_list_remove(pfile_t *pf, pic_code_t code)
 {
   pic_code_t code_prev;

@@ -1,0 +1,58 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC16F18857 picsim — a banked skip pair with the operands apart
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    `r = bx & by` compiles to an adjacent BTFSC/BTFSS pair in the
+--    compare idiom's same-bank form.  Normally that form is only chosen when
+--    the two operands share a bank, so the shape in this witness needs
+--    `JALV2_TEST_SKIP_PAIR_BANK=1` (a test-only hook) to be emitted with bx
+--    and by deliberately placed in different banks.  The compiler's
+--    nested-skip repair must then keep each skip's own bank:
+--
+--       btfsc bx            ; bank 0
+--       goto  body
+--       goto  after
+--     body: movlb by        ; bank 1
+--           btfss by
+--     after: movlw 0
+--
+--    Without the repair the second skip runs in the first one's bank and the
+--    result is wrong (and a mis-banked skip is a hard error).  The runtime
+--    result is 1 & 1 = 1 either way the idiom is emitted, so this witness is
+--    also a normal picsim test; the compile-level pin
+--    unit-tests/test_skip_pair_bank_14h.sh runs it with the hook and asserts
+--    the repaired shape.
+--
+-- @picsim_validate begin
+--
+-- steps: 400000
+-- expect byte v_r 1
+--
+-- @picsim_validate end
+--
+-- ----------------------------------------------------------------------------
+
+include regression_16f18857_device
+include regression
+
+-- 0x60 and 0xa8 are BSR-selected (not the 14H access-bank 0x00..0x5f and not
+-- the 0x70..0x7f shared window), in different banks.
+var byte        holder1 at 0x0060 = 1
+var byte        holder2 at 0x00a8 = 1
+var bit         bx at holder1 : 0
+var bit         by at holder2 : 0
+var volatile byte r = 0
+
+procedure _run() is
+   regression_begin_run()
+   r = bx & by
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+forever loop
+end loop

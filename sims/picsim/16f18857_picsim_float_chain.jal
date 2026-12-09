@@ -1,0 +1,73 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC16F18857 picsim — runtime float in & chains (14-bit core)
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The 14-bit-core twin of 18f4620_gpsim_float_chain, on the part with
+--    the RAM to hold the renderer's 48-byte buffer and its 128-bit
+--    scratch.  Runtime float chain operands lower to `_string_float_str`
+--    and 0.1 renders at its shortest round-trip form: "x0.1" (4 chars)
+--    and string(fv) = "0.1" (3).  The rendered bytes are asserted, not
+--    just the lengths.  (The 16F887 gpsim part cannot host the renderer:
+--    368 bytes of RAM against a 16-byte scratch plus a 48-byte buffer.)
+--
+-- @picsim_validate begin
+--
+-- steps: 4000000
+-- expect byte v__check_step 3
+-- expect byte v_fc_n1 4
+-- expect byte v_fc_n2 3
+--
+-- @picsim_validate end
+--
+-- ----------------------------------------------------------------------------
+
+include regression_16f18857_device
+include regression
+
+pragma target string_heap_size 96
+include strings_dynamic
+
+var float fv = 0.1
+var string s = "x" & fv
+var string t = string(fv)
+
+var volatile byte fc_n1 = 0
+var volatile byte fc_n2 = 0
+
+procedure _run() is
+   regression_begin_run()
+   fc_n1 = COUNT(s)
+   regression_checkpoint()
+   fc_n2 = COUNT(t)
+   regression_checkpoint()
+   if s[0] != "x" then
+      _check_failed = true
+   end if
+   if s[1] != "0" then
+      _check_failed = true
+   end if
+   if s[2] != "." then
+      _check_failed = true
+   end if
+   if s[3] != "1" then
+      _check_failed = true
+   end if
+   if t[0] != "0" then
+      _check_failed = true
+   end if
+   if t[1] != "." then
+      _check_failed = true
+   end if
+   if t[2] != "1" then
+      _check_failed = true
+   end if
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+forever loop
+end loop

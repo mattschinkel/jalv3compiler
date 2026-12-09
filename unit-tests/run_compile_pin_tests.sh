@@ -292,6 +292,18 @@ run_sh string_clone_mask          unit-tests/test_string_clone_mask.sh "$CC"
 # free node, aliasing every global onto the heap at 0x0079.  Runtime:
 # sims/gpsim/18f4620_gpsim_openarray_{24,31}_formals.jal.
 run_sh openarray_24_layout        unit-tests/test_openarray_24_layout.sh "$CC"
+# A MOVLB for the instruction in a skip slot must not be inserted before the
+# skip: when the skipped access is in another bank than the test's operand it
+# re-banked the test (the 16F18857 float-divide `data error`).  The emitter
+# now branches around the access instead.  Runtime pin:
+# sims/picsim/16f18857_picsim_float_chain.jal.
+run_sh skip_bank_guard            unit-tests/test_skip_bank_guard_14h.sh "$CC"
+# A banked skip appended into another skip's slot (adjacent BTFSC/BTFSS with
+# the operands in different banks).  Unreachable from JAL -- the compare
+# idiom's same-bank gate prevents it -- so the pin uses the test-only
+# JALV2_TEST_SKIP_PAIR_BANK hook and the witness places the bits in different
+# banks.  Runtime: sims/picsim/16f18857_picsim_skip_pair_bank.jal.
+run_sh skip_pair_bank             unit-tests/test_skip_pair_bank_14h.sh "$CC"
 run_sh byref_tag_fold             unit-tests/test_byref_tag_fold.sh "$CC"
 run_sh byref_rmw_word             unit-tests/test_byref_rmw_word.sh "$CC"
 run_sh byref_return_refusal       unit-tests/test_byref_return_refusal.sh "$CC"

@@ -24,6 +24,7 @@
 #include "../libcore/value.h"
 #include "../libcore/variable.h"
 #include "../libcore/pfile.h"
+#include "../libutils/mem.h"
 
 static flag_t pic_instr_default_flags;
 
@@ -33,11 +34,44 @@ static flag_t pic_instr_default_flags;
 #define PIC_EMIT_BSR_UNK (0x200U)
 static unsigned pic_emit_movl_bsr = PIC_EMIT_BSR_UNK;
 
-/* A4 teardown between compiles: forget the default flags and the linear
- * emit-path bank cache. pic_instr_emit_bsr_cache_reset() below is the
- * mid-compile invalidation and stays as it is. */
+/*
+ * Nested-skip bank repair (see pic_instr_skip_bank_guard()).
+ *
+ * A banked skip emitted directly after another skip needs its bank select
+ * after a branch, and the join label for that branch belongs on the
+ * successor -- the instruction the caller has not emitted yet.  The guard
+ * arms pic_instr_after_waiting; the append wrapper anchors it to the skip it
+ * just emitted; pic_instr_after_flush_all() attaches the label to that skip's
+ * successor once the pass has finished emitting.  One entry per pending join
+ * (the array is tiny -- one per affected skip pair in a program).
+ */
+typedef struct pic_instr_after_ {
+  pic_code_t anchor;
+  label_t    label;
+} pic_instr_after_t;
+
+static pic_instr_after_t *pic_instr_after_v;
+static size_t             pic_instr_after_ct;
+static size_t             pic_instr_after_max;
+static label_t            pic_instr_after_waiting = LABEL_NONE;
+
+/* A4 teardown between compiles: forget the default flags, the linear
+ * emit-path bank cache and any pending nested-skip join labels. */
 void pic_inst_state_reset(void)
 {
+  size_t ii;
+
+  for (ii = 0; ii < pic_instr_after_ct; ii++) {
+    label_release(pic_instr_after_v[ii].label);
+  }
+  pic_instr_after_ct = 0;
+  FREE(pic_instr_after_v);
+  pic_instr_after_v   = NULL;
+  pic_instr_after_max = 0;
+  if (LABEL_NONE != pic_instr_after_waiting) {
+    label_release(pic_instr_after_waiting);
+    pic_instr_after_waiting = LABEL_NONE;
+  }
   pic_instr_default_flags = 0;
   pic_emit_movl_bsr        = PIC_EMIT_BSR_UNK;
 }
@@ -45,6 +79,96 @@ void pic_inst_state_reset(void)
 void pic_instr_emit_bsr_cache_reset(void)
 {
   pic_emit_movl_bsr = PIC_EMIT_BSR_UNK;
+}
+
+/* A code list is being discarded (pass restart, layout trial, teardown):
+ * drop the pending joins that point into it. */
+void pic_instr_after_reset(pfile_t *pf)
+{
+  size_t ii;
+
+  UNUSED(pf);
+  for (ii = 0; ii < pic_instr_after_ct; ii++) {
+    label_release(pic_instr_after_v[ii].label);
+  }
+  pic_instr_after_ct = 0;
+  if (LABEL_NONE != pic_instr_after_waiting) {
+    label_release(pic_instr_after_waiting);
+    pic_instr_after_waiting = LABEL_NONE;
+  }
+}
+
+/* Anchor the join label armed by the guard to the skip just appended. */
+static void pic_instr_after_anchor(pfile_t *pf, pic_code_t code)
+{
+  if (LABEL_NONE == pic_instr_after_waiting) {
+    return;
+  }
+  if (!code) {
+    label_release(pic_instr_after_waiting);
+    pic_instr_after_waiting = LABEL_NONE;
+    return;
+  }
+  if (pic_instr_after_ct == pic_instr_after_max) {
+    size_t             nmax;
+    pic_instr_after_t *nv;
+
+    nmax = pic_instr_after_max ? (2U * pic_instr_after_max) : 4U;
+    nv   = REALLOC(pic_instr_after_v, nmax * sizeof(*nv));
+    if (!nv) {
+      pfile_log_syserr(pf, ENOMEM);
+      label_release(pic_instr_after_waiting);
+      pic_instr_after_waiting = LABEL_NONE;
+      return;
+    }
+    pic_instr_after_v   = nv;
+    pic_instr_after_max = nmax;
+  }
+  pic_instr_after_v[pic_instr_after_ct].anchor = code;
+  pic_instr_after_v[pic_instr_after_ct].label  = pic_instr_after_waiting;
+  pic_instr_after_ct++;
+  pic_instr_after_waiting = LABEL_NONE;
+}
+
+/*
+ * Attach every pending join label to its skip's successor.  Called before
+ * the instruction list is optimized/consumed; by then the successor is final
+ * (pic_instr_append_n() and pic_instr_append_daop() may re-append the skip
+ * while emission continues, so resolving earlier would be wrong).
+ *
+ * A label can name any code node, but a node carries one label: when the
+ * successor already has one, insert a label-only node in front of it (zero
+ * words, same address).
+ */
+void pic_instr_after_flush_all(pfile_t *pf)
+{
+  size_t ii;
+
+  for (ii = 0; ii < pic_instr_after_ct; ii++) {
+    pic_code_t anchor;
+    label_t    lbl;
+    pic_code_t succ;
+
+    anchor = pic_instr_after_v[ii].anchor;
+    lbl    = pic_instr_after_v[ii].label;
+    succ   = anchor ? pic_code_next_get(anchor) : PIC_CODE_NONE;
+    if (!succ) {
+      pic_instr_append_label(pf, lbl);
+    } else if (LABEL_NONE == pic_code_label_get(succ)) {
+      pic_code_label_set(succ, lbl);
+    } else {
+      pic_code_t node;
+
+      node = pic_code_alloc(lbl, PIC_OPCODE_NONE, 0);
+      if (!node) {
+        pfile_log_syserr(pf, ENOMEM);
+      } else {
+        pic_code_list_insert_before(pf, succ, node);
+      }
+    }
+    label_release(lbl);
+  }
+  pic_instr_after_ct = 0;
 }
 
 static void pic_emit_bsr_note_appended(pfile_t *pf, pic_code_t code)
@@ -408,6 +532,195 @@ pic_classic_pic14_movwf_bank_already_selected(pfile_t *pf, value_t f,
       && pic_code_op_get(p) == want_hi);
 }
 
+/* Full file address of a banked direct operand, or -1 when the value has no
+ * banked file address (constant, shared SFR, indirect, or unplaced).  Same
+ * base + chunk-resolved baseofs + bit byte + ofs rule as
+ * pic_instr_append_daop(). */
+static long pic_instr_operand_file_addr(value_t f, size_t ofs)
+{
+  variable_base_t base;
+  unsigned long   full_file;
+  value_t         bofs;
+
+  if ((VALUE_NONE == f) || value_is_const(f) || value_is_shared(f)
+      || value_is_indirect(f)) {
+    return -1;
+  }
+  base = value_base_get(f);
+  if (VARIABLE_BASE_UNKNOWN == base) {
+    return -1;
+  }
+  full_file = (unsigned long) base;
+  bofs = value_baseofs_get(f);
+  if (bofs && value_is_const(bofs)) {
+    full_file = (unsigned long) pic_var_chunk_addr_resolve(
+        value_variable_get(f),
+        (variable_base_t) (full_file
+          + (unsigned long) value_const_get(bofs)));
+  }
+  full_file += (unsigned long) (value_bit_offset_get(f) / 8);
+  full_file += (unsigned long) ofs;
+  return (long) full_file;
+}
+
+/* Bank index the MOVLB emitter selects for this operand.  Linear addresses
+ * still get a literal bank here: pic_instr_append_daop() does not special-case
+ * them, so the selected bank is what any following access would see. */
+static long pic_instr_operand_bank(pfile_t *pf, value_t f, size_t ofs)
+{
+  long addr;
+
+  addr = pic_instr_operand_file_addr(f, ofs);
+  if (addr < 0) {
+    return -1;
+  }
+  return addr / (long) pic_target_bank_size_get(pf);
+}
+
+/* Bank a SKIP instruction's own operand needs, or -1 when the hardware does
+ * not use BSR to select it.  The access-bank/low linear window is not
+ * bank-selected (14H: 0x000..0x05f; PIC18: 0x000..0x05f and 0xf60..0xfff),
+ * the same rule pic_opt_verify16() uses to skip the comparison. */
+static long pic_instr_skip_operand_bank(pfile_t *pf, value_t f, size_t ofs)
+{
+  long addr;
+
+  addr = pic_instr_operand_file_addr(f, ofs);
+  if (addr < 0) {
+    return -1;
+  }
+  if (pic_is_16bit(pf)) {
+    if ((addr <= 0x05f) || (addr >= 0xf60)) {
+      return -1;
+    }
+  } else if (pic_is_14bit_hybrid(pf)) {
+    if (addr <= 0x05f) {
+      return -1;
+    }
+  }
+  return addr / (long) pic_target_bank_size_get(pf);
+}
+
+static boolean_t pic_instr_op_is_skip(pic_opcode_t op)
+{
+  return (boolean_t) ((PIC_OPCODE_BTFSC == op) || (PIC_OPCODE_BTFSS == op)
+      || (PIC_OPCODE_DECFSZ == op) || (PIC_OPCODE_INCFSZ == op));
+}
+
+/* True when this skip's own operand is banked in a bank other than
+ * `body_bank`, i.e. a bank select for the slot instruction would re-bank the
+ * skip and make it test the wrong file byte. */
+static boolean_t pic_instr_skip_bank_needs_select(pfile_t *pf,
+    pic_code_t skip, unsigned body_bank)
+{
+  long skip_bank;
+
+  skip_bank = pic_instr_skip_operand_bank(pf, pic_code_value_get(skip),
+      pic_code_ofs_get(skip));
+  return (boolean_t) ((skip_bank >= 0) && ((unsigned) skip_bank != body_bank));
+}
+
+/* Same test over a detached chain in `next` order (the peeled run built by
+ * pic_instr_append_daop(); its prev links are no longer meaningful). */
+static boolean_t pic_instr_skip_bank_needs_select_chain(pfile_t *pf,
+    pic_code_t skips, unsigned body_bank)
+{
+  for (; skips && pic_instr_op_is_skip(pic_code_op_get(skips));
+      skips = pic_code_next_get(skips)) {
+    if (pic_instr_skip_bank_needs_select(pf, skips, body_bank)) {
+      return BOOLEAN_TRUE;
+    }
+  }
+  return BOOLEAN_FALSE;
+}
+
+/*
+ * A skip instruction executes (or discards) exactly the instruction that
+ * follows it.  pic_instr_append_daop() inserts a bank select for that
+ * instruction *before* the skip chain, because a MOVLB placed in the skip
+ * slot would be skipped along with the access.  That insertion re-banks the
+ * skip's OWN operand: when the skipped instruction lives in a different bank
+ * than the skip's operand, the skip then tests the wrong file byte (the 14H
+ * float-divide `_pic_quotient` "data error").  There is no one-instruction
+ * fix -- the skip slot can hold the access or a branch, not both.
+ *
+ * Replace the slot with the branch form:
+ *
+ *     btfss  f,bit          ; unchanged; keeps the test's bank
+ *     goto   body
+ *     goto   after
+ *   body:
+ *     movlb  bank
+ *     <the access>          ; appended by the caller
+ *   after:                  ; appended by the caller from the return value
+ *
+ * The caller must append the access and then the returned label; LABEL_NONE
+ * means the plain (single-bank) emit is safe and nothing was emitted.
+ *
+ * This covers the instruction being appended.  A bank select requested for a
+ * *different*, later access (a PIC_OPCODE_NONE pre-select, or pic.c's lookup
+ * dispatch) is instead dropped by pic_instr_append_daop() when it would have
+ * to cross a skip -- see pic_instr_skip_bank_needs_select_chain() there.
+ * And a banked
+ * skip appended into another skip's slot cannot be spanned here; if it ever
+ * happens the resulting mis-banked skip is a hard error in
+ * pic_opt_verify16().
+ */
+static label_t pic_instr_skip_bank_guard(pfile_t *pf, value_t f, size_t ofs,
+    pic_opcode_t op)
+{
+  pic_code_t skip;
+  pic_code_t scan;
+  label_t    body;
+  label_t    after;
+  long       body_bank;
+  boolean_t  conflict;
+
+  if (!(pic_is_16bit(pf) || pic_is_14bit_hybrid(pf))
+      || pic_instr_default_flag_test(pf, PIC_CODE_FLAG_NO_OPTIMIZE)) {
+    return LABEL_NONE;
+  }
+  skip = pic_code_list_tail_get(pf);
+  if (!skip || !pic_instr_op_is_skip(pic_code_op_get(skip))) {
+    return LABEL_NONE;
+  }
+  body_bank = pic_instr_operand_bank(pf, f, ofs);
+  if (body_bank < 0) {
+    return LABEL_NONE;
+  }
+  conflict = BOOLEAN_FALSE;
+  for (scan = skip;
+      scan && pic_instr_op_is_skip(pic_code_op_get(scan));
+      scan = pic_code_prev_get(scan)) {
+    if (pic_instr_skip_bank_needs_select(pf, scan, (unsigned) body_bank)) {
+      conflict = BOOLEAN_TRUE;
+      break;
+    }
+  }
+  if (!conflict) {
+    return LABEL_NONE;
+  }
+  body  = pfile_label_alloc(pf, 0);
+  after = pfile_label_alloc(pf, 0);
+  pic_instr_append_n(pf, PIC_OPCODE_GOTO, body);
+  if (pic_instr_op_is_skip(op)) {
+    /* The instruction appended next is itself a skip: it must not sit in the
+     * bank select's slot, and the join label belongs on the instruction after
+     * it, which the caller has not emitted yet.  Emit the branch pair now and
+     * let the wrapper anchor `after` to the skip it appends; the label is
+     * attached to that skip's successor by pic_instr_after_flush_all(). */
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, after);
+    pic_instr_append_label(pf, body);
+    label_release(body);
+    pic_instr_after_waiting = after;
+    return LABEL_NONE;
+  }
+  pic_instr_append_n(pf, PIC_OPCODE_GOTO, after);
+  pic_instr_append_label(pf, body);
+  label_release(body);
+  return after;
+}
+
 void pic_instr_append_daop(pfile_t *pf, value_t f, pic_opcode_t opcode,
     boolean_t force, size_t file_ofs)
 {
@@ -512,12 +825,26 @@ void pic_instr_append_daop(pfile_t *pf, value_t f, pic_opcode_t opcode,
       value_t            vop;
       variable_const_t   bank_lit;
       unsigned           bank_u;
+      boolean_t          bank_hold;
 
       bank_lit = (variable_const_t) (full_file
           / (unsigned long) pic_target_bank_size_get(pf));
       bank_u   = (unsigned) bank_lit & 0xffU;
       mclb     = PIC_CODE_NONE;
-      if (!force
+      /* The skip chain was peeled so this bank select could go in front of
+       * it.  That is only valid while the skips' own operands are selected by
+       * the same bank; otherwise the select would re-bank them (the 14H
+       * float-divide "data error").  Drop the select here instead of
+       * emitting it: an access appended into the slot is handled by
+       * pic_instr_skip_bank_guard() in the append wrappers, a pre-select has
+       * no slot of its own and is re-emitted by the access that follows, and a
+       * banked skip appended into the slot leaves a mis-banked skip that
+       * pic_opt_verify16() reports as an error rather than a warning. */
+      bank_hold = (boolean_t) (peeled_skips
+          && pic_instr_skip_bank_needs_select_chain(pf, brlist, bank_u));
+      if (bank_hold) {
+        /* nothing emitted: see the invariant above */
+      } else if (!force
           && (PIC_EMIT_BSR_UNK != pic_emit_movl_bsr)
           && (pic_emit_movl_bsr == bank_u)) {
         /* Sequential emit already selected this bank; mirror MOVLB use bump
@@ -605,6 +932,7 @@ pic_code_t pic_instr_append_f_d(pfile_t *pf, pic_opcode_t op, value_t f,
     size_t ofs, pic_opdst_t dst)
 {
   pic_code_t code;
+  label_t    after;
   boolean_t  indirect;
   value_t    logical;
 
@@ -616,6 +944,7 @@ pic_code_t pic_instr_append_f_d(pfile_t *pf, pic_opcode_t op, value_t f,
     f = pic_indirect_get(pf, PFILE_LOG_ERR, 0);
     ofs = 0;
   }
+  after = pic_instr_skip_bank_guard(pf, f, ofs, op);
   pic_instr_emit_bsr_cache_reset_before_hybrid_incdec(pf, op);
   pic_instr_append_daop(pf, f, op,
       pic_instr_force_daop_pic14(pf, op) ? BOOLEAN_TRUE : BOOLEAN_FALSE,
@@ -632,6 +961,13 @@ pic_code_t pic_instr_append_f_d(pfile_t *pf, pic_opcode_t op, value_t f,
     pic_instr_bank_op_linear_try_record(pf, code);
   } else if (VALUE_NONE != logical) {
     value_release(logical);
+  }
+  if (LABEL_NONE != pic_instr_after_waiting) {
+    pic_instr_after_anchor(pf, code);
+  }
+  if (LABEL_NONE != after) {
+    pic_instr_append_label(pf, after);
+    label_release(after);
   }
   if (indirect) {
     value_release(f);
@@ -672,6 +1008,7 @@ pic_code_t pic_instr_append_f(pfile_t *pf, pic_opcode_t op, value_t f,
     size_t ofs)
 {
   pic_code_t code;
+  label_t    after;
   boolean_t  indirect;
   value_t    logical;
 
@@ -684,6 +1021,7 @@ pic_code_t pic_instr_append_f(pfile_t *pf, pic_opcode_t op, value_t f,
     ofs = 0;
   }
 
+  after = pic_instr_skip_bank_guard(pf, f, ofs, op);
   pic_instr_emit_bsr_cache_reset_before_hybrid_incdec(pf, op);
   pic_instr_append_daop(pf, f, op,
       pic_instr_force_daop_pic14(pf, op) ? BOOLEAN_TRUE : BOOLEAN_FALSE,
@@ -700,6 +1038,13 @@ pic_code_t pic_instr_append_f(pfile_t *pf, pic_opcode_t op, value_t f,
     pic_instr_bank_op_linear_try_record(pf, code);
   } else if (VALUE_NONE != logical) {
     value_release(logical);
+  }
+  if (LABEL_NONE != pic_instr_after_waiting) {
+    pic_instr_after_anchor(pf, code);
+  }
+  if (LABEL_NONE != after) {
+    pic_instr_append_label(pf, after);
+    label_release(after);
   }
   if (indirect) {
     value_release(f);
@@ -814,6 +1159,7 @@ pic_code_t pic_instr_append_f_b(pfile_t *pf, pic_opcode_t op, value_t f,
     size_t ofs, value_t bit)
 {
   pic_code_t code;
+  label_t    after;
   boolean_t  indirect;
   value_t    logical;
 
@@ -825,6 +1171,7 @@ pic_code_t pic_instr_append_f_b(pfile_t *pf, pic_opcode_t op, value_t f,
     f = pic_indirect_get(pf, PFILE_LOG_ERR, 0);
     ofs = 0;
   }
+  after = pic_instr_skip_bank_guard(pf, f, ofs, op);
   pic_instr_emit_bsr_cache_reset_before_hybrid_incdec(pf, op);
   pic_instr_append_daop(pf, f, op,
       pic_instr_force_daop_pic14(pf, op) ? BOOLEAN_TRUE : BOOLEAN_FALSE,
@@ -844,6 +1191,13 @@ pic_code_t pic_instr_append_f_b(pfile_t *pf, pic_opcode_t op, value_t f,
     pic_instr_bank_op_linear_try_record(pf, code);
   } else if (VALUE_NONE != logical) {
     value_release(logical);
+  }
+  if (LABEL_NONE != pic_instr_after_waiting) {
+    pic_instr_after_anchor(pf, code);
+  }
+  if (LABEL_NONE != after) {
+    pic_instr_append_label(pf, after);
+    label_release(after);
   }
   if (indirect) {
     value_release(f);

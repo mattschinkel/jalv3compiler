@@ -4630,6 +4630,7 @@ void pic_code_cleanup(pfile_t *pf)
   }
   pic_var_trials_free();
   pic_reentrancy_scan_reset();
+  pic_instr_after_reset(pf);
   pic_code_list_reset(pf);
   pic_instr_emit_bsr_cache_reset();
   pic_blist_free(pf);
@@ -4816,16 +4817,6 @@ void pic_code_free_unused(pfile_t *pf)
       && (PIC_OPCODE_ORG != pic_code_op_get(code))
       && (PIC_OPCODE_END != pic_code_op_get(code))
       && (!clbl || !label_usage_get(clbl))) {
-      if (ct < 3) {
-        pic_code_t q_;
-        unsigned k_;
-        fprintf(stderr, "[drop] op=%s\n", pic_opcode_str(pic_code_op_get(code)));
-        q_ = pic_code_prev_get(code);
-        for (k_ = 0; q_ && (k_ < 6); k_++) {
-          fprintf(stderr, "   prev: %s\n", pic_opcode_str(pic_code_op_get(q_)));
-          q_ = pic_code_prev_get(q_);
-        }
-      }
       pic_code_list_remove(pf, code);
       pic_code_free(code);
       ct++;
@@ -5460,9 +5451,22 @@ static void pic_opt_verify16(pfile_t *pf)
                   + (exp & (((unsigned long) bank_sz) - 1UL))) & 0x0fffUL;
             }
             if (got != exp12) {
-              pfile_log(pf, PFILE_LOG_WARN,
-                "data error at 0x%08lx (got %lx expected %lx)",
-                (unsigned long) pic_code_pc_get(code), got, exp12);
+              if (pic_opcode_is_conditional(pic_code_op_get(code))) {
+                /* A skip tests its own operand in the bank in place at the
+                 * time it runs.  Its slot holds the instruction it skips, so
+                 * the slot cannot also carry the bank select for that
+                 * instruction: a mis-banked skip is always a wrong test, never
+                 * a benign annotation slip.  Fail the build rather than ship an
+                 * image that reads the wrong file byte. */
+                pfile_log(pf, PFILE_LOG_ERR,
+                  "data error at 0x%08lx (got %lx expected %lx): "
+                  "mis-banked skip; a bank select cannot share the skip slot",
+                  (unsigned long) pic_code_pc_get(code), got, exp12);
+              } else {
+                pfile_log(pf, PFILE_LOG_WARN,
+                  "data error at 0x%08lx (got %lx expected %lx)",
+                  (unsigned long) pic_code_pc_get(code), got, exp12);
+              }
               dact_err++;
             }
           }
@@ -6333,6 +6337,9 @@ static boolean_t pic_proc_reentrant_guard_needed(pfile_t *pf,
  * layouts are measured under the same optimizations. */
 static void pic_code_tail_optimize(pfile_t *pf)
 {
+  /* Attach the nested-skip join labels before anything walks or rewrites the
+   * list: their targets are the skips' final successors. */
+  pic_instr_after_flush_all(pf);
   pic_lookup_unreferenced_pcl_stub_remove(pf);
   /* RJ: For debugging purposes it is sometimes handy to disable these optimizations.
      If you remove pic_code_bsr_optimize() you get data errors, seen when compiling for PIC_14H. */
@@ -6415,6 +6422,7 @@ static unsigned long pic_trial_layout_emit(pfile_t *pf, const cmd_t cmd,
     return (unsigned long) -1;
   }
   pic_state.bitarg_ct = 0;
+  pic_instr_after_reset(pf);
   pic_code_list_reset(pf);
   pic_instr_emit_bsr_cache_reset();
   pic_last_values_reset();
@@ -6663,6 +6671,7 @@ void pic_cmd_generate(pfile_t *pf, const cmd_t cmd)
 
   lbl_tmp = pfile_lblptr_get(pf);
   /* define the processor (this needs to be changed) */
+  pic_instr_after_reset(pf);
   pic_code_list_init(pf);
   pic_instr_emit_bsr_cache_reset();
   pic_var_banked_access_reset();
@@ -6830,6 +6839,7 @@ void pic_cmd_generate(pfile_t *pf, const cmd_t cmd)
       /* per-site buffer names must be identical across emission passes:
        * reset the counter so pass N reuses the names pass N-1 created */
       pic_state.bitarg_ct = 0;
+      pic_instr_after_reset(pf);
       pic_code_list_reset(pf);
       pic_instr_emit_bsr_cache_reset();
       pic_last_values_reset();

@@ -1,0 +1,69 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC18F26K22 gpsim — runtime float in & chains (16-bit core)
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The PIC18 twin of 18f4620_gpsim_float_chain.  Runtime float chain
+--    operands lower to the `_string_float_str` renderer call (48-byte
+--    out-buffer marshalling, parms[0] length), and 0.1 renders at its
+--    shortest round-trip form: "x0.1" (4 chars) and string(fv) = "0.1"
+--    (3).  The rendered bytes are asserted, not just the lengths.
+--
+-- @gpsim_validate begin
+-- steps: 15000000
+-- frequency_hz: auto
+-- expect byte v__check_step 3
+-- expect byte v_fc_n1 4
+-- expect byte v_fc_n2 3
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_18f26k22_device
+include regression
+
+pragma target string_heap_size 96
+include strings_dynamic
+
+var float fv = 0.1
+var string s = "x" & fv
+var string t = string(fv)
+
+var volatile byte fc_n1 = 0
+var volatile byte fc_n2 = 0
+
+procedure _run() is
+   regression_begin_run()
+   fc_n1 = COUNT(s)
+   regression_checkpoint()
+   fc_n2 = COUNT(t)
+   regression_checkpoint()
+   if s[0] != "x" then
+      _check_failed = true
+   end if
+   if s[1] != "0" then
+      _check_failed = true
+   end if
+   if s[2] != "." then
+      _check_failed = true
+   end if
+   if s[3] != "1" then
+      _check_failed = true
+   end if
+   if t[0] != "0" then
+      _check_failed = true
+   end if
+   if t[1] != "." then
+      _check_failed = true
+   end if
+   if t[2] != "1" then
+      _check_failed = true
+   end if
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+forever loop
+end loop

@@ -69,6 +69,12 @@ void pic_instr_append_daop(pfile_t *pf, value_t f, pic_opcode_t op,
 /* Cleared when the PIC code list is reset between codegen passes. */
 void pic_instr_emit_bsr_cache_reset(void);
 
+/* Nested-skip bank repair: a code list is being discarded (forget pending
+ * join labels), and a finished list is about to be optimized (attach them to
+ * their skips' successors). */
+void pic_instr_after_reset(pfile_t *pf);
+void pic_instr_after_flush_all(pfile_t *pf);
+
 boolean_t pic_are_variable_databits_different(pfile_t *pf, value_t a, 
     value_t b);
 
