@@ -236,11 +236,11 @@ value_t          pic_indirect_get(pfile_t *pf, pfile_log_t plog, size_t which);
 variable_sz_t    pic_pointer_size_get(pfile_t *pf);
 boolean_t        pic_fat_ptr3_wanted(pfile_t *pf);
 
-/* fat pointers (F0): the switch and the per-target tag layout.  The switch
- * is OFF by default (unset/0/false/no/off) so the default build is
- * byte-identical; the encoding lives in pic_fat.h. */
+/* fat pointers (F0): the engine is the only representation; the per-target
+ * tag layout lives in pic_fat.h.  pic_fat_switch_check() reports the retired
+ * JALV2_FAT_POINTERS rollback once per compile. */
 #include "pic_fat.h"
-boolean_t     pic_fat_pointers_enabled(pfile_t *pf);
+void          pic_fat_switch_check(pfile_t *pf);
 pic_fat_target_t pic_fat_target_kind(pfile_t *pf);
 boolean_t     pic_fat_force_enabled(pfile_t *pf);
 
@@ -296,9 +296,6 @@ typedef struct pic_access_plan_ {
   boolean_t         holed;    /* the object is split across segments  */
   boolean_t         sv_view;  /* classic string-view formal           */
   boolean_t         indirect; /* the value is indirect                */
-  /* G3: the fat engine is on for this compile (an input to the slot bind
-   * decision; see PIC_ACCESS_FACT_FAT_ENGINE). */
-  boolean_t         fat_engine;
 } pic_access_plan_t;
 
 void pic_access_plan_get(pfile_t *pf, const value_t val,

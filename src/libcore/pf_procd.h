@@ -24,7 +24,7 @@ typedef struct pfile_proc_strclone_ pfile_proc_strclone_t;
 struct pfile_proc_strclone_ {
   pfile_proc_strclone_t *link;
   struct pfile_proc_    *proc;
-  unsigned long          mask;
+  size_t                 mask;
 };
 
 /* note: a procedure is simply something callable with

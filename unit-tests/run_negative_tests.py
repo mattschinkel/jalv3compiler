@@ -45,8 +45,6 @@ TABLE = [
     ("mb_over_ceiling.jal",
      ["exceeds total available memory space",
       "Array of 'big' (4094 bytes)"]),
-    ("ptr_bound_bank_span_script.jal",
-     ["is bound to a pointer"]),
     ("fixed_str_overflow.jal",
      ["string literal is 17 characters but the fixed-string parameter's capacity is 16"]),
     ("ptr_subscript_scalar.jal",
@@ -77,6 +75,20 @@ TABLE = [
      ["Too few parameters"]),
     ("ptr_const_write.jal",
      ["cannot assign or modify through pointer to const data"]),
+    ("byref_is_pointer_removed.jal",
+     ['"_is_pointer" not defined']),
+    ("byref_string_moved.jal",
+     ["cannot pass the string s by reference"]),
+    ("const_in_write.jal",
+     ["cannot pass the const array k to a formal the callee writes through"]),
+    ("const_byref_write.jal",
+     ["cannot pass the const array k to a formal the callee writes through"]),
+    ("const_overlay_write.jal",
+     ["cannot pass the const array k to a formal the callee writes through"]),
+    ("const_passon_write.jal",
+     ["cannot pass the const array k to a formal the callee writes through"]),
+    ("const_passon_in_write.jal",
+     ["cannot pass the const array k to a formal the callee writes through"]),
     ("ptr_arr_bound_to_scalar.jal",
      ["type mismatch"]),
     # pointer syntax safety (2026-11-03): callable callee, slot binding,
@@ -141,49 +153,12 @@ TABLE = [
      ["loop count 70000 doesn't fit the loop variable (max 65535)"]),
 ]
 
-# generated on demand by gen_ptr_bound_script() (the proven script shape)
-# ESCAPED bind (re-bound through q): keeps the holed-run refusal. An
-# unescaped bind now walks the chunks (escape analysis, 2026-10-26) --
-# the walk shapes live in unit-tests/test_openarray_chunked_pins.sh.
-PTR_BOUND_SCRIPT = """include 16f1825
-pragma target clock 20_000_000
-var byte buf[200]
-var pointer p as var byte[200]
-var pointer q as var byte[200]
-var byte x
-var byte idx
-procedure touch() is
-   p is buf
-   q is p
-   idx = 5
-   buf[0] = 42
-   x = q[idx]
-end procedure
-touch()
-forever loop
-end loop
-"""
-
-
-def gen_ptr_bound_script(workdir):
-    path = os.path.join(workdir, "ptr_bound_bank_span_script.jal")
-    with open(path, "w") as f:
-        f.write(PTR_BOUND_SCRIPT)
-    return path
-
 
 def compile_one(compiler, path):
     """Return (summary_errors, full_output)."""
     try:
-        # GATE MODE (T3): these diagnostics are the CLASSIC front-end rules;
-        # ptr_bound_bank_span_script.jal in particular is an escaped-bind
-        # bank-span refusal that the fat engine legitimately legalizes.  Pin
-        # the classic mode so the switch's default cannot move a diagnostic.
-        env = dict(os.environ)
-        env["JALV2_FAT_POINTERS"] = "0"
         r = subprocess.run([compiler, "-s", LIBS, "-no-codfile", path],
-                           capture_output=True, text=True, timeout=60,
-                           env=env)
+                           capture_output=True, text=True, timeout=60)
         out = r.stdout + r.stderr
     except subprocess.TimeoutExpired:
         return -1, "TIMEOUT"
@@ -194,10 +169,7 @@ def compile_one(compiler, path):
 
 def check_entry(compiler, workdir, entry):
     fname, wants = entry
-    if fname == "ptr_bound_bank_span_script.jal":
-        path = gen_ptr_bound_script(workdir)
-    else:
-        path = os.path.join(HERE, "negative", fname)
+    path = os.path.join(HERE, "negative", fname)
     if not os.path.exists(path):
         return (fname, False, "file not found")
     errs, out = compile_one(compiler, path)

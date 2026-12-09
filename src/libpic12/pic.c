@@ -2123,9 +2123,13 @@ void pic_proc_enter(pfile_t *pf, pfile_proc_t *proc)
           (void) pic_instr_append_f_d(pf, PIC_OPCODE_DECF, stkptr, 0, 
             PIC_OPDST_F);
         } else {
-          (void) pic_instr_append_w_kn(pf, PIC_OPCODE_SUBLW, 
+          /* stkptr -= frame_sz.  Subtracting in place does not depend on
+             W still holding stkptr, which the fsr setup above only
+             guarantees on the 8-bit path. */
+          (void) pic_instr_append_w_kn(pf, PIC_OPCODE_MOVLW, 
             pfile_proc_frame_sz_get(proc));
-          (void) pic_instr_append_f(pf, PIC_OPCODE_MOVWF, stkptr, 0);
+          (void) pic_instr_append_f_d(pf, PIC_OPCODE_SUBWF, stkptr, 0, 
+            PIC_OPDST_F);
         }
         for (ii = 0; ii < pfile_proc_frame_sz_get(proc); ii++) {
           (void) pic_instr_append_f_d(pf, PIC_OPCODE_DECF, fsr, 0, PIC_OPDST_F);
@@ -4681,7 +4685,40 @@ static void pic_code_mark_used(pfile_t *pf, pic_code_t code)
       case PIC_OPCODE_RETLW:
       case PIC_OPCODE_RETURN:
           if (!code_is_cond) {
+            /* JALV2_RP_CALL_CLEAR puts the exit clears between a
+             * conditional return's skip and the return itself:
+             *   btfsc z; datalo_clr; datahi_clr; return
+             * The walk continues past a conditional return so the body
+             * after an early return stays reachable, so look through the
+             * clears for the skip (flag off: unchanged). */
+            if (pic_is_14bit(pf)
+                && pic_env_on_default("JALV2_RP_CALL_CLEAR", BOOLEAN_TRUE)) {
+              pic_code_t prev;
+
+              for (prev = pic_code_prev_get(code);
+                   prev;
+                   prev = pic_code_prev_get(prev)) {
+                pic_opcode_t pop;
+
+                pop = pic_code_op_get(prev);
+                if ((PIC_OPCODE_NONE == pop)
+                    || (PIC_OPCODE_DATALO_CLR == pop)
+                    || (PIC_OPCODE_DATALO_SET == pop)
+                    || (PIC_OPCODE_DATAHI_CLR == pop)
+                    || (PIC_OPCODE_DATAHI_SET == pop)) {
+                  continue;            /* a label node or an exit clear */
+                }
+                if ((PIC_OPCODE_BTFSC == pop) || (PIC_OPCODE_BTFSS == pop)
+                    || (PIC_OPCODE_INCFSZ == pop)
+                    || (PIC_OPCODE_DECFSZ == pop)) {
+                  code_is_cond = BOOLEAN_TRUE;
+                }
+                break;
+              }
+            }
+            if (!code_is_cond) {
               next = 0;
+            }
           }
           break;
       case PIC_OPCODE_GOTO:
@@ -4779,6 +4816,16 @@ void pic_code_free_unused(pfile_t *pf)
       && (PIC_OPCODE_ORG != pic_code_op_get(code))
       && (PIC_OPCODE_END != pic_code_op_get(code))
       && (!clbl || !label_usage_get(clbl))) {
+      if (ct < 3) {
+        pic_code_t q_;
+        unsigned k_;
+        fprintf(stderr, "[drop] op=%s\n", pic_opcode_str(pic_code_op_get(code)));
+        q_ = pic_code_prev_get(code);
+        for (k_ = 0; q_ && (k_ < 6); k_++) {
+          fprintf(stderr, "   prev: %s\n", pic_opcode_str(pic_code_op_get(q_)));
+          q_ = pic_code_prev_get(q_);
+        }
+      }
       pic_code_list_remove(pf, code);
       pic_code_free(code);
       ct++;
@@ -6985,12 +7032,10 @@ void pic_cmd_generate(pfile_t *pf, const cmd_t cmd)
               /* G3: a pointer stored into a POINTER-ARRAY SLOT escapes (the
                * slot value can be loaded and subscripted later), so the fat
                * engine must give the target an id BEFORE the descriptor
-               * tables are built.  Gate-off keeps the physical-address path
-               * and the old escape analysis.  S3: this now includes the
-               * ARRAY-pointee slot -- its stored value is the ordinary fat
-               * pointer (design D4), so it needs the id just as early. */
-              if (pic_fat_pointers_enabled(pf)
-                  && (VARIABLE_NONE != pv)
+               * tables are built.  S3: this includes the ARRAY-pointee slot
+               * -- its stored value is the ordinary fat pointer (design D4),
+               * so it needs the id just as early. */
+              if ((VARIABLE_NONE != pv)
                   && pic_value_is_array_of_pointers(ops[oi])) {
                 pic_var_pointer_bind_escape(pv);
               }
@@ -7016,7 +7061,6 @@ void pic_cmd_generate(pfile_t *pf, const cmd_t cmd)
           }
         }
       }
-      pic_var_pointer_bind_check_escaped(pf);
       pic_variable_alloc(pf);
     }
     
@@ -7516,37 +7560,50 @@ value_t pic_indirect_get(pfile_t *pf, pfile_log_t plog, size_t which)
   return val;
 }
 
-/* Fat pointers (F0): ON by default since the 2026-11-11 flip.  Precedence is
- * pragma > env > default: the program's own `pragma target fat_pointers` wins,
- * then the strict JALV2_* env switch (DX F1), then ON.  JALV2_FAT_POINTERS=0
- * still selects the classic representation for one release; the deprecation
- * notice prints once per process. */
-boolean_t pic_fat_pointers_enabled(pfile_t *pf)
+/* The fat-pointer engine is the only representation (the 2026-11-11 flip
+ * made it the default; the 2026-11-24 retirement deleted the classic mode).
+ * JALV2_FAT_POINTERS was the one-release rollback; it is retired.  A build
+ * that still sets it is told once per compile: an ON value is ignored (one
+ * JALV2-RETIRED notice), an OFF value is an ERROR (the classic images cannot
+ * be produced), and an invalid value keeps the strict JALV2-SWITCH warning
+ * (DX F1) and is then ignored.  Called from pic_init (once per compile) and
+ * from the --features report (pf == 0, report only). */
+void pic_fat_switch_check(pfile_t *pf)
 {
-  static boolean_t classic_noticed = BOOLEAN_FALSE;
-  value_t pragma;
-  boolean_t on;
+  const char *v;
 
-  /* the program's own switch wins when present (it ships with the source);
-   * the env var stays the testing override */
-  pragma = pfile_value_find(pf, PFILE_LOG_NONE, "target_fat_pointers");
-  if (pragma) {
-    on = (0 != value_const_get(pragma)) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
-    value_release(pragma);
-    return on;
+  v = getenv("JALV2_FAT_POINTERS");
+  if (!v) {
+    return;
   }
-  /* DX F1: strict on/off parsing; the default is on.  A typo warns
-   * (JALV2-SWITCH) and keeps the default instead of changing the mode. */
-  on = pic_env_on_default("JALV2_FAT_POINTERS", BOOLEAN_TRUE);
-  if (!on && !classic_noticed) {
-    classic_noticed = BOOLEAN_TRUE;
+  while ((' ' == *v) || ('\t' == *v)) {
+    v++;
+  }
+  if (0 == *v) {
+    return;
+  }
+  /* the strict parser warns once for an invalid value and returns the
+   * default; only a valid OFF value reaches the error below */
+  if (!pic_env_on_default("JALV2_FAT_POINTERS", BOOLEAN_TRUE)) {
+    if (pf) {
+      pfile_log(pf, PFILE_LOG_ERR,
+          "JALV2-RETIRED: JALV2_FAT_POINTERS no longer selects the classic "
+          "pointer representation; the fat engine is always on and the "
+          "classic images cannot be produced. Remove the switch (per "
+          "program: `pragma target fat_pointers 2byte` selects the 14H "
+          "2-byte form; "
+          "docs/designs/one-access-model.md#feature-switches)");
+    } else {
+      fprintf(stderr,
+          "JALV2-RETIRED: JALV2_FAT_POINTERS is retired; an off value is a "
+          "compile error\n");
+    }
+  } else {
     fprintf(stderr,
-        "JALV2-NOTICE: JALV2_FAT_POINTERS=0 selects the classic pointer "
-        "representation; that mode is deprecated and the switch is removed "
-        "after this release (per program: `pragma target fat_pointers off`; "
-        "docs/designs/one-access-model.md#feature-switches)\n");
+        "JALV2-RETIRED: JALV2_FAT_POINTERS is retired and ignored; the fat "
+        "engine is always on "
+        "(docs/designs/one-access-model.md#feature-switches)\n");
   }
-  return on;
 }
 
 /* TEST-ONLY HOOK, not a user switch (documented; DX F20): JALV2_FAT_FORCE=1
@@ -7571,21 +7628,17 @@ boolean_t pic_fat_ptr3_wanted(pfile_t *pf)
   /* F4 (measured 2026-11-09): the 3-byte form costs +1 byte of RAM per pointer
    * and, on a 14H witness, 3 words LESS code than the 2-byte form (the 2-byte
    * form pays an ANDLW mask on the offset's high byte).  It also removes the
-   * 3-id cap and the impossible auto-decision, so it is the DEFAULT whenever
-   * the engine is on.  A RAM-tight, pointer-dense program can still ask for
-   * 2-byte explicitly (`pragma target fat_pointers 2byte`, value 3). */
+   * 3-id cap and the impossible auto-decision, so it is the DEFAULT.  A
+   * RAM-tight, pointer-dense program can still ask for 2-byte explicitly
+   * (`pragma target fat_pointers 2byte`, value 3). */
   v = pfile_value_find(pf, PFILE_LOG_NONE, "target_fat_pointers");
   if (v) {
     int mode;
-    boolean_t on;
 
     mode = (int) value_const_get(v);
     value_release(v);
-    if (3 == mode) {
-      return BOOLEAN_FALSE;          /* 2byte: explicit 2-byte form */
-    }
-    on = (1 == mode) || (2 == mode) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
-    return on;
+    /* 1 = on, 2 = 3byte, 3 = 2byte; `off` is rejected by the pragma parser */
+    return (3 == mode) ? BOOLEAN_FALSE : BOOLEAN_TRUE;
   }
   {
     const char *env;
@@ -7596,8 +7649,8 @@ boolean_t pic_fat_ptr3_wanted(pfile_t *pf)
       return pic_env_on_default("JALV2_FAT_PTR3", BOOLEAN_TRUE);
     }
   }
-  /* no pragma, no override: 3-byte whenever the engine is on */
-  return pic_fat_pointers_enabled(pf);
+  /* no pragma, no override: 3-byte (the engine's only mode) */
+  return BOOLEAN_TRUE;
 }
 
 pic_fat_target_t pic_fat_target_kind(pfile_t *pf)
@@ -7655,7 +7708,7 @@ variable_sz_t pic_pointer_size_get(pfile_t *pf)
 
 void pic_init(pfile_t *pf)
 {
-  UNUSED(pf);
+  pic_fat_switch_check(pf);   /* the retired rollback: one diagnostic/compile */
 }
 
 

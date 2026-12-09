@@ -69,16 +69,19 @@ whitespace-trimmed); anything else prints one `JALV2-SWITCH` warning and
 uses the default. ` --features` (alias `-v`) prints the effective modes:
 
 ```sh
-bin/beta/jalv3-x86-64 --features                             # fat pointers: on (default)
-JALV2_FAT_POINTERS=FALSE bin/beta/jalv3-x86-64 --features     # fat pointers: off (classic, deprecated)
+bin/beta/jalv3-x86-64 --features                       # fat pointers: on (always)
+JALV2_FAT_PTR3=FALSE bin/beta/jalv3-x86-64 --features  # 14H pointer width: 2-byte
 ```
 
-`JALV2_FAT_POINTERS` defaults **on** since 2026-11-11; `=0` still restores
-the classic images for one release and prints one `JALV2-NOTICE` per
-compile. The per-program opt-out is `pragma target fat_pointers off`.
+The fat-pointer engine is the only representation since 2026-11-24 (the
+default since 2026-11-11). `JALV2_FAT_POINTERS` is retired: an explicit `=0`
+is a compile error, any on value prints one `JALV2-RETIRED` notice and is
+ignored. The per-program 14H width choice is
+`pragma target fat_pointers 2byte` (`off` is an error).
 
-The `env_switches` pin covers the accepted sets, the one-warning contract
-and the codegen consequence. `docs/designs/one-access-model.md#feature-switches`
+The `env_switches` pin covers the accepted sets, the one-warning contract,
+the retirement contract and the codegen consequence.
+`docs/designs/one-access-model.md#feature-switches`
 is the anchor.
 
 U3 open-array pair attachment (compiler): the pair set now lives on the CALL

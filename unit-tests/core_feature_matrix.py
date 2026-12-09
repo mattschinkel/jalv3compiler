@@ -44,8 +44,8 @@ DEFAULT_COMPILER = ROOT / "bin" / "beta" / "jalv3-x86-64"
 BASELINE = ROOT / "unit-tests" / "core-feature-baseline.txt"
 MATRIX_MD = ROOT / "unit-tests" / "core-feature-matrix.md"
 
-# Gate mode: the matrix is the engine-off baseline (see run_gates.sh T3).
-os.environ["JALV2_FAT_POINTERS"] = "0"
+# The fat-pointer engine is on by default since 2026-11-11; the matrix runs
+# in that mode (the retired JALV2_FAT_POINTERS=0 rollback is not a gate mode).
 
 CORES = [
     ("pic12", "10f200", "third_party/jallib/lib"),

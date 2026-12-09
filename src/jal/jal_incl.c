@@ -708,10 +708,11 @@ static void jal_parse_pragma_pic32_mclr(pfile_t *pf)
   jal_parse_pragma_flag(pf, "target_mclr", "MCLR", 1, 0);
 }
 
-/* `pragma target fat_pointers on|off` -- program-level opt-in for the
- * fat-pointer engine (F0's JALV2_FAT_POINTERS is a testing override; a pragma,
- * when present, is authoritative because it lives with the program).  The
- * backend reads the value as `target_fat_pointers`. */
+/* `pragma target fat_pointers on|3byte|2byte` -- the 14H pointer-width
+ * choice (on is a no-op: the fat engine is the only representation since the
+ * 2026-11-24 retirement).  `off` is a compile error: the classic
+ * representation no longer exists.  The backend reads the value as
+ * `target_fat_pointers`. */
 static void jal_parse_pragma_target_fat_pointers(pfile_t *pf)
 {
   long want;
@@ -719,18 +720,24 @@ static void jal_parse_pragma_target_fat_pointers(pfile_t *pf)
   want = -1;
   if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "on")) {
     want = 1;
-  } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "off")) {
-    want = 0;
   } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "3byte")) {
-    /* F4: on AND the 14H 3-byte pointer form (127 ids) -- now the default */
+    /* F4: the 14H 3-byte pointer form (127 ids) -- the default */
     want = 2;
   } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "2byte")) {
-    /* F4: on, but keep the 2-byte 14H form (3 ids) for a RAM-tight program */
+    /* F4: keep the 2-byte 14H form (3 ids) for a RAM-tight program */
     want = 3;
+  } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "off")) {
+    pfile_log(pf, PFILE_LOG_ERR,
+        "pragma target fat_pointers off: the classic pointer representation "
+        "was removed; the fat engine is always on (use `2byte` for the 14H "
+        "2-byte form)");
+    pf_token_get(pf, PF_TOKEN_NEXT);
+    return;
   }
   if (want < 0) {
     pfile_log(pf, PFILE_LOG_ERR,
-        "pragma target fat_pointers expects on or off (got '%s')",
+        "pragma target fat_pointers expects on, 3byte or 2byte (got '%s'); "
+        "`off` was removed (the fat engine is always on)",
         pf_token_ptr_get(pf));
     return;
   }

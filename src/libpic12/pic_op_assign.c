@@ -1005,16 +1005,12 @@ void pic_op_assign(pfile_t *pf, operator_t op, value_t dst,
     value_t src, value_t val2)
 {
   UNUSED(val2);
-  /* Layer 2: a pointer bind makes the target's addressing linear (*p +
-   * i cannot walk a chunk map) -- record it for the placement refusal,
-   * before any dispatch (several early branches fold pointer assigns) */
+  /* a pointer bind is a fact the placement/escape scan consumes; mark the
+   * pointer side before any dispatch (several early branches fold pointer
+   * assigns).  The target itself is read from the IR command list. */
   if (OPERATOR_POINTER_ASSIGN == op) {
     pic_var_pointer_target_bump(value_variable_get(src));
-    /* bind registry for the escape analysis: an unescaped pointer's
-     * derefs can walk the target's chunk map (map-carrying open-array
-     * formals included); an ESCAPED one is refused after the scan */
-    pic_var_pointer_bind_record(value_variable_get(dst),
-        value_variable_get(src));
+    pic_var_pointer_bind_mark_bound(value_variable_get(dst));
   }
   if (value_is_same(dst, src)) {
     /* this might happen during some internal work, ignore it */

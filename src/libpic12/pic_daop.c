@@ -124,7 +124,17 @@ pic_code_gop_rc_t pic_code_daop_analyze(pfile_t *pf,
       }
       break;
     case PIC_CODE_GOP_WHICH_POST:
-      if (pic_code_is_suspend(pf, code)
+      if ((PIC_OPCODE_CALL == pic_code_op_get(code))
+        && !pic_code_is_suspend(pf, code)
+        && pic_is_14bit(pf)
+        && pic_env_on_default("JALV2_RP_CALL_CLEAR", BOOLEAN_TRUE)) {
+        /* classic 14-bit with the exit-clear convention: every procedure
+         * exit clears RP (pic_instr_append, pic_inst.c), so a direct call
+         * leaves a known bank state.  A task suspend is still a barrier --
+         * the switch runs another task's code in between. */
+        dbits.rp0 = PIC_BITSTATE_CLR;
+        dbits.rp1 = PIC_BITSTATE_CLR;
+      } else if (pic_code_is_suspend(pf, code)
         || (PIC_OPCODE_CALL == pic_code_op_get(code))) {
         dbits.rp0 = PIC_BITSTATE_INDETERMINATE;
         dbits.rp1 = PIC_BITSTATE_INDETERMINATE;

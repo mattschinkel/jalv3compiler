@@ -19,12 +19,8 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 COMPILER="$ROOT/bin/beta/jalv3-x86-64"
 
-# GATE MODE (T3): these baselines are the ENGINE-OFF behavior; pin it
-# explicitly so an ambient JALV2_FAT_POINTERS (e.g. after the default flip)
-# cannot change them.  Mode-specific arms set their own value per command.
-JALV2_FAT_POINTERS=0
-export JALV2_FAT_POINTERS
-
+# The fat-pointer engine is the only mode; the matrix and its coverage
+# baseline are the engine's rows.
 MODE=run
 for arg in "$@"; do
     case "$arg" in
@@ -103,11 +99,11 @@ echo "programs: ok=$ok fail=$fail; fixtures=$fixture_ok; recorded rows=$rows"
 
 # ---- A12 coverage: union the per-compile recipe-row bitmaps ----------------
 cov_compile() {  # cov_compile <prog> [fat]
-    local prog="$1" fat="${2:-}" err="$WORK/cov.err"
+    local prog="$1" mode="${2:-}" err="$WORK/cov.err"
 
     ( cd "$ROOT" || exit 1
-      if [ -n "$fat" ]; then
-          JALV2_ACCESS_COVERAGE=1 JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+      if [ "$mode" = fat ]; then
+          JALV2_ACCESS_COVERAGE=1 JALV2_FAT_FORCE=1 \
               "$COMPILER" -s "$COV_LIBS" -no-codfile -hex "$WORK/cov.hex" \
               "$prog" >/dev/null 2>"$err"
       else
@@ -128,8 +124,8 @@ while IFS= read -r prog; do
     cov_compile "$prog"
 done < "$WORK/cov_corpus.txt"
 
-# the FAT family is not enabled in the matrix corpus; its witnesses are
-# compiled here with the gate env pinned (A15)
+# the FAT family's unescaped witnesses still need FORCE; the escaped ones
+# are fat by the engine alone (A15)
 cov_compile sims/picsim/16f18857_picsim_fat_pointer.jal fat
 cov_compile sims/gpsim/18f4620_gpsim_pointer_array_200.jal fat
 # G3 slot binds: the scalar-pointee runtime offset and the array-pointee

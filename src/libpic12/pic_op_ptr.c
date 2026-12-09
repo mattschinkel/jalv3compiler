@@ -31,9 +31,9 @@
 #include "pic_access.h"
 #include "pic_op_priv.h"
 
-/* F2b: a fat bind.  Forced by JALV2_FAT_FORCE until F3's escape analysis.
- * A fat bind stores the OBJECT-RELATIVE offset and the object's id in the
- * tag instead of a linear file address. */
+/* F2b: a fat bind.  The fat engine is the only representation; this decides
+ * whether a particular bind stores the object-relative offset and the
+ * object's id in the tag instead of a linear file address. */
 boolean_t pic_fat_bind_forced(pfile_t *pf, value_t dst, value_t src)
 {
   variable_t        var;
@@ -41,17 +41,13 @@ boolean_t pic_fat_bind_forced(pfile_t *pf, value_t dst, value_t src)
   pic_access_key_t  key;
   const pic_access_recipe_t *recipe;
 
-  if (!pic_fat_pointers_enabled(pf)) {
-    return BOOLEAN_FALSE;
-  }
-  /* U2b (slots family): the bind recipe decides.  G3: every slot store under
-   * the engine is FAT_BIND -- S1 made the scalar-pointee slot hold the tagged
-   * value and S3/D4 made the array-pointee slot hold the ordinary fat pointer
-   * value too, so the one FAT_ENGINE/AOP row answers both shapes.  The
-   * engine-off case returns above and never consults the table; that is why
-   * the retired NOT_FAT_BIND row had no reachable key left.  The slot element
-   * value is typed as the pointee, so `value_is_pointer` is only the
-   * plain-variable test -- the aop fact supplies the slot case. */
+  /* U2b (slots family): the bind recipe decides.  G3: every slot store is
+   * FAT_BIND -- S1 made the scalar-pointee slot hold the tagged value and
+   * S3/D4 made the array-pointee slot hold the ordinary fat pointer value
+   * too, so the one FAT_ENGINE/AOP row answers both shapes.  That is why the
+   * retired NOT_FAT_BIND row has no reachable key.  The slot element value is
+   * typed as the pointee, so `value_is_pointer` is only the plain-variable
+   * test -- the aop fact supplies the slot case. */
   pic_access_plan_get(pf, dst, &plan);
   pic_access_key_fill(&plan, PIC_ACCESS_OP_BIND, &key);
   recipe = pic_access_recipe_find(&key);
@@ -257,8 +253,6 @@ static void pic_array_to_pointer_emit(pfile_t *pf, value_t dst, value_t src)
     variable_sz_t   dst_sz;
     variable_t       sv;
     boolean_t        addr_from_data;
-    boolean_t        elem_folded;
-    value_t          bo;
 
     sv = value_variable_get(src);
     addr_from_data = (sv && (variable_data_get(sv) || variable_is_lookup(sv)));
@@ -269,38 +263,11 @@ static void pic_array_to_pointer_emit(pfile_t *pf, value_t dst, value_t src)
     dst_sz = (value_is_pointer(dst) && !value_is_array(dst))
       ? pic_pointer_size_get(pf)
       : value_sz_get(dst);
-    /* G3: a pointer SLOT bound to a CHUNKED element must carry the element's
-     * PHYSICAL address, not the object-linear base + offset.  The deref of a
-     * slot element reads the pointer VALUE (pic_indirect_setup), so a linear
-     * address inside a RAM hole reads the wrong byte.  Fold a CONSTANT
-     * element offset through the object's chunk map -- the same resolution
-     * the address-of/WHEREIS path already applies (pic_op_assign.c).  A
-     * contiguous target is returned unchanged, and offset 0 is already the
-     * chunk base, so neither moves.  A runtime element offset still stores
-     * linearly (pre-existing; a bind-time runtime walk is the design work),
-     * and a runtime SLOT index keeps its old slot-0 store. */
+    /* A pointer SLOT bound to a CHUNKED element never reaches this linear
+     * emitter: `pic_fat_bind_forced` sends the slot store to the FAT bind
+     * (the value carries the object id), which is why the old ADDR_OF
+     * chunk-map fold and its recipe row were retired with the engine switch. */
     base = value_base_get(src);
-    elem_folded = BOOLEAN_FALSE;
-    bo = value_baseofs_get(src);
-    if (sv && (VARIABLE_NONE != sv) && !addr_from_data
-        && (VALUE_NONE != bo) && value_is_const(bo)
-        && value_const_get(bo)
-        && pic_mem_object_is_chunked(sv)) {
-      pic_access_plan_t dplan;
-      pic_access_key_t  key;
-      const pic_access_recipe_t *recipe;
-      unsigned          action;
-
-      pic_access_plan_get(pf, dst, &dplan);
-      pic_access_key_fill(&dplan, PIC_ACCESS_OP_ADDR_OF, &key);
-      recipe = pic_access_recipe_find(&key);
-      action = (0 != recipe) ? recipe->action : PIC_ACCESS_ACTION_NONE;
-      if (PIC_ACCESS_ACTION_ADDR_OF_SLOT == action) {
-        base = pic_var_chunk_addr_resolve(sv,
-            base + (variable_base_t) value_const_get(bo));
-        elem_folded = BOOLEAN_TRUE;
-      }
-    }
     for (ii = 0;
          ii < dst_sz;
          ii++, base >>= 8) {
@@ -336,7 +303,7 @@ static void pic_array_to_pointer_emit(pfile_t *pf, value_t dst, value_t src)
      * the array base; a runtime subscript (`ram_array[index].field`)
      * rides in baseofs and must be added, or the formal binds the
      * array start instead of the element. */
-    if (!elem_folded && value_baseofs_get(src)
+    if (value_baseofs_get(src)
         && (!value_is_const(value_baseofs_get(src))
           || value_const_get(value_baseofs_get(src)))) {
       pic_pointer_slot_add_emit(pf, dst, value_baseofs_get(src));

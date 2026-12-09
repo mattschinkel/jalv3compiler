@@ -44,9 +44,9 @@
 #define PIC_ACCESS_FACT_INDIRECT      0x2000u
 #define PIC_ACCESS_FACT_PTR_CLASS     0x4000u
 #define PIC_ACCESS_FACT_RUNTIME_PTR_CLASS 0x8000u
-/* G3: the fat engine is a compile-wide mode, but it is an INPUT to the slot
- * bind decision (a slot store becomes a fat bind only when the engine is on
- * and the slot's pointee is scalar), so it rides the fact vector. */
+/* The fat engine is the only mode, so this fact is always set; it stays in
+ * the key vocabulary so the bind row (and the retired NOT_FAT_BIND row) keep
+ * their meaning. */
 #define PIC_ACCESS_FACT_FAT_ENGINE    0x10000u
 
 typedef struct pic_access_key_ {
@@ -75,9 +75,10 @@ typedef struct pic_access_key_ {
 #define PIC_ACCESS_ACTION_NONE       0u
 /* 1 is retired: G3 S1 made the scalar-pointee slot store FAT_BIND and
  * S3/D4 made the array-pointee slot store FAT_BIND too, so the old
- * NOT_FAT_BIND row lost its last reachable key; the engine-off path
- * returns before the table is consulted.  The remaining numbers stay
- * stable so no value is silently re-used. */
+ * NOT_FAT_BIND row lost its last reachable key.  10 is retired: the
+ * ADDR_OF slot fold's only key was the classic pointer-slot store, and the
+ * fat bind owns every slot store.  The remaining numbers stay stable so no
+ * value is silently re-used. */
 #define PIC_ACCESS_ACTION_PTR_WRITE_LOOKUP_IND 2u
 #define PIC_ACCESS_ACTION_PTR_WRITE_LOOKUP     3u
 #define PIC_ACCESS_ACTION_PTR_WRITE_LINEAR     4u
@@ -86,7 +87,7 @@ typedef struct pic_access_key_ {
 #define PIC_ACCESS_ACTION_PTR_READ_PTR         7u
 #define PIC_ACCESS_ACTION_PTR_READ_LOOKUP      8u
 #define PIC_ACCESS_ACTION_PTR_READ_LINEAR      9u
-#define PIC_ACCESS_ACTION_ADDR_OF_SLOT         10u
+/* 10 (ADDR_OF_SLOT) is retired; the number is not re-used. */
 #define PIC_ACCESS_ACTION_ASSIGN_PTR_CLASS       11u
 #define PIC_ACCESS_ACTION_ASSIGN_RUNTIME_PTR_CLASS 12u
 #define PIC_ACCESS_ACTION_BIND_SLOT_CHUNKED       13u

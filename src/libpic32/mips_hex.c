@@ -17,6 +17,9 @@
 #include "mips.h"
 #include "mips_clock.h"
 
+/* DEVCFG has exactly four dwords on every PIC32 part. */
+#define MIPS_DEVCFG_WORDS 4
+
 /* Config word address for DEVCFG0..3.  The device file's _FUSE_BASE
  * array (already used for the defaults) is authoritative; fall back to
  * the MZ EF block top for hand-written device files without it. */
@@ -147,114 +150,172 @@ static boolean_t mips_fuse_user_overrides_apply(pfile_t *pf,
   return ok;
 }
 
+/* Write one config dword as four little-endian bytes. */
+static void mips_fuses_write_dword(pfile_t *pf, unsigned long addr,
+  unsigned long val)
+{
+  int k;
+
+  for (k = 0; k < 4; k++) {
+    pfile_write_hex(pf, (ulong) mips_hex_addr(pf, addr + (ulong) k),
+        (unsigned char) ((val >> (8 * k)) & 0xFF));
+  }
+}
+
+/* Emit the four config dwords in ASCENDING address order.  Contiguous
+ * writes coalesce in pfile_write_hex (which flushes a record at each
+ * 16-byte boundary), so the usual block -- MX1/2 0x1FC00BF0, MZ EF
+ * 0x1FC0FFC0, both 16-byte aligned -- becomes ONE :10 record.  The
+ * device files list _FUSE_BASE descending (BFC, BF8, BF4, BF0), which
+ * split the block into four descending records. */
+static void mips_fuses_emit_block(pfile_t *pf,
+  const unsigned long addr[MIPS_DEVCFG_WORDS],
+  const unsigned long val[MIPS_DEVCFG_WORDS])
+{
+  int order[MIPS_DEVCFG_WORDS];
+  int ii;
+  int jj;
+
+  for (ii = 0; ii < MIPS_DEVCFG_WORDS; ii++) {
+    order[ii] = ii;
+  }
+  for (ii = 1; ii < MIPS_DEVCFG_WORDS; ii++) {
+    int key = order[ii];
+
+    jj = ii - 1;
+    while ((jj >= 0) && (addr[order[jj]] > addr[key])) {
+      order[jj + 1] = order[jj];
+      jj--;
+    }
+    order[jj + 1] = key;
+  }
+  for (ii = 0; ii < MIPS_DEVCFG_WORDS; ii++) {
+    mips_fuses_write_dword(pf, addr[order[ii]], val[order[ii]]);
+  }
+}
+
+/* One _FUSES/_FUSE_BASE entry: its value and boot-flash address.  A
+ * hand-written device file without _FUSE_BASE falls back to the top of
+ * the boot-flash config region (DEVCFG0 last). */
+static void mips_fuses_entry(value_t fuses, value_t base,
+  variable_ct_t ct, variable_ct_t ii, unsigned long *addr,
+  unsigned long *val)
+{
+  value_t tf;
+  value_t tb;
+
+  tf = value_subscript_set(fuses, ii);
+  *val = (unsigned long) value_const_get(tf);
+  value_release(tf);
+  if (base) {
+    tb = value_subscript_set(base, ii);
+    *addr = (unsigned long) value_const_get(tb);
+    value_release(tb);
+  } else {
+    *addr = MIPS_FLASH_BASE + 0xFFC0UL
+          + (unsigned long) ((ct - 1 - ii) * 4);
+  }
+}
+
 /* Emit the DEVCFG0-3 config dwords into the HEX at their boot-flash
  * addresses.  The device file declares `_FUSES[4]` (values) and
  * `_FUSE_BASE[4]` (addresses, e.g. 0xBFC0FFC0..CC for MZ EF).  This
  * mirrors libpic12's pic_config_dump but writes 32-bit little-endian
  * words, since PIC32 config registers are full dwords in boot flash.
  * Solved clock words (pragma target OSC) emit for EVERY image shape --
- * for a bootloader app they replace the splice tool's DEVCFG defaults. */
+ * for a bootloader app they replace the splice tool's DEVCFG defaults.
+ *
+ * The solved words own DEVCFG0-3 whenever they exist, so the device
+ * defaults are emitted only when there is NO solve.  They used to be
+ * emitted first and overwritten by the solve (bench 2026-10-17: the
+ * reverse order erased DEVCFG0-3 and the part never ran), which left
+ * every config address written twice -- one 128-byte boot-flash row
+ * described by up to eight records, correct only under last-wins. */
 static void mips_fuses_emit(pfile_t *pf)
 {
-  value_t fuses;
-  value_t base;
+  unsigned long dcfg[MIPS_DEVCFG_WORDS];
+  boolean_t     solved = BOOLEAN_FALSE;
 
-  /* Device-file _fuses defaults FIRST (when DEVCFG is on): the
-   * solved clock words below must win -- emitting the defaults AFTER
-   * the solve (the old order) silently erased DEVCFG0-3 for every
-   * boot-flash image carrying `pragma target OSC`, so a full-chip
-   * erase left the part on erased fuses and the image never ran
-   * (bench 2026-10-17). */
-  if (pfile_flag_test(pf, PFILE_FLAG_BOOT_FUSES)) {
-  fuses = pfile_value_find(pf, PFILE_LOG_NONE, "_fuses");
-  if (fuses) {
-  base = pfile_value_find(pf, PFILE_LOG_ERR, "_fuse_base");
-  if (value_is_array(fuses)) {
-    variable_ct_t ii;
-    variable_ct_t ct;
+  if (!mips_clock_fuses_get(dcfg)) {
+    /* deferred solve that never completed: OSC pragma without a
+     * clock pragma (order-lenient solver -- see mips_clock.c) */
+    value_t osc = pfile_value_find(pf, PFILE_LOG_NONE, "target_osc");
 
-    ct = value_ct_get(fuses);
-    if (base && (value_ct_get(base) != ct)) {
+    if (osc) {
       pfile_log(pf, PFILE_LOG_ERR,
-          "_fuses and _fuses_base must contain the same number of entries");
+        "pragma target OSC requires `pragma target clock`");
+      value_release(osc);
+    } else if (mips_fuse_user_changed(pf)) {
+      /* fuse pragmas mutated _FUSES, but without a clock solve (or
+       * the boot-fuses default path) those bits never reach the HEX */
+      pfile_log(pf, PFILE_LOG_WARN,
+          "fuse pragma bits are not emitted: add `pragma target clock`"
+          " (solved DEVCFG) or use a boot-fuses image");
     }
-    for (ii = 0; ii < ct; ii++) {
-      value_t          tf;
-      value_t          tb;
-      unsigned long    val;
-      unsigned long    addr;
-
-      tf = value_subscript_set(fuses, ii);
-      val = (unsigned long) value_const_get(tf);
-      value_release(tf);
-      if (base) {
-        tb   = value_subscript_set(base, ii);
-        addr = (unsigned long) value_const_get(tb);
-        value_release(tb);
-      } else {
-        addr = MIPS_FLASH_BASE + 0xFFC0UL
-             + (unsigned long) ((ct - 1 - ii) * 4);
-      }
-      pfile_write_hex(pf, (ulong) mips_hex_addr(pf, addr + 0), (unsigned char) (val        & 0xFF));
-      pfile_write_hex(pf, (ulong) mips_hex_addr(pf, addr + 1), (unsigned char) ((val >>  8) & 0xFF));
-      pfile_write_hex(pf, (ulong) mips_hex_addr(pf, addr + 2), (unsigned char) ((val >> 16) & 0xFF));
-      pfile_write_hex(pf, (ulong) mips_hex_addr(pf, addr + 3), (unsigned char) ((val >> 24) & 0xFF));
-    }
-    value_release(base);
+  } else if (mips_boot_external(pf)) {
+    /* an external bootloader owns DEVCFG; the splice tool supplies the
+     * words and PFILE_FLAG_BOOT_FUSES is clear for this shape */
   } else {
-    unsigned long val;
-
-    val  = (unsigned long) value_const_get(fuses);
-    pfile_write_hex(pf, (ulong) mips_hex_addr(pf, MIPS_FLASH_BASE + 0xFFC0UL),
-        (unsigned char) (val        & 0xFF));
-    pfile_write_hex(pf, (ulong) mips_hex_addr(pf, MIPS_FLASH_BASE + 0xFFC1UL),
-        (unsigned char) ((val >>  8) & 0xFF));
-    pfile_write_hex(pf, (ulong) mips_hex_addr(pf, MIPS_FLASH_BASE + 0xFFC2UL),
-        (unsigned char) ((val >> 16) & 0xFF));
-    pfile_write_hex(pf, (ulong) mips_hex_addr(pf, MIPS_FLASH_BASE + 0xFFC3UL),
-        (unsigned char) ((val >> 24) & 0xFF));
+    mips_fuse_user_overrides_apply(pf, dcfg);
+    solved = BOOLEAN_TRUE;
   }
-  value_release(fuses);  }  }
 
-  {
-    unsigned long dcfg[4];
+  if (!solved && pfile_flag_test(pf, PFILE_FLAG_BOOT_FUSES)) {
+    value_t fuses;
 
-    if (!mips_clock_fuses_get(dcfg)) {
-      /* deferred solve that never completed: OSC pragma without a
-       * clock pragma (order-lenient solver -- see mips_clock.c) */
-      value_t osc = pfile_value_find(pf, PFILE_LOG_NONE, "target_osc");
+    fuses = pfile_value_find(pf, PFILE_LOG_NONE, "_fuses");
+    if (fuses) {
+      value_t base;
 
-      if (osc) {
-        pfile_log(pf, PFILE_LOG_ERR,
-          "pragma target OSC requires `pragma target clock`");
-        value_release(osc);
-      } else if (mips_fuse_user_changed(pf)) {
-        /* fuse pragmas mutated _FUSES, but without a clock solve (or
-         * the boot-fuses default path) those bits never reach the HEX */
-        pfile_log(pf, PFILE_LOG_WARN,
-            "fuse pragma bits are not emitted: add `pragma target clock`"
-            " (solved DEVCFG) or use a boot-fuses image");
-      }
-    } else if (!mips_boot_external(pf)) {
-      int ii;
+      base = pfile_value_find(pf, PFILE_LOG_ERR, "_fuse_base");
+      if (value_is_array(fuses)) {
+        variable_ct_t ii;
+        variable_ct_t ct;
 
-      mips_fuse_user_overrides_apply(pf, dcfg);
-      /* dcfg[] is DEVCFG0..3; the device file's _FUSE_BASE[ii] is
-       * DEVCFG0..3 in the same order (MZ EF: 0xBFC0FFCC..C0, MX1/2:
-       * 0xBFC00BFC..F0). */
-      for (ii = 0; ii < 4; ii++) {
-        unsigned long addr = mips_fuse_addr(pf, ii);
-        int k;
-
-        for (k = 0; k < 4; k++) {
-          pfile_write_hex(pf, (ulong) mips_hex_addr(pf, addr + (ulong) k),
-              (unsigned char) ((dcfg[ii] >> (8 * k)) & 0xFF));
+        ct = value_ct_get(fuses);
+        if (base && (value_ct_get(base) != ct)) {
+          pfile_log(pf, PFILE_LOG_ERR,
+              "_fuses and _fuses_base must contain the same number of entries");
         }
+        if (ct == MIPS_DEVCFG_WORDS) {
+          unsigned long addr_buf[MIPS_DEVCFG_WORDS];
+          unsigned long val_buf[MIPS_DEVCFG_WORDS];
+
+          for (ii = 0; ii < ct; ii++) {
+            mips_fuses_entry(fuses, base, ct, ii,
+                &addr_buf[ii], &val_buf[ii]);
+          }
+          mips_fuses_emit_block(pf, addr_buf, val_buf);
+        } else {
+          /* not the four-DEVCFG shape: keep the declared order */
+          for (ii = 0; ii < ct; ii++) {
+            unsigned long addr;
+            unsigned long val;
+
+            mips_fuses_entry(fuses, base, ct, ii, &addr, &val);
+            mips_fuses_write_dword(pf, addr, val);
+          }
+        }
+      } else {
+        unsigned long val;
+
+        val = (unsigned long) value_const_get(fuses);
+        mips_fuses_write_dword(pf, MIPS_FLASH_BASE + 0xFFC0UL, val);
       }
+      value_release(base);
+      value_release(fuses);
     }
   }
 
+  if (solved) {
+    unsigned long addr_buf[MIPS_DEVCFG_WORDS];
+    int ii;
 
+    for (ii = 0; ii < MIPS_DEVCFG_WORDS; ii++) {
+      addr_buf[ii] = mips_fuse_addr(pf, ii);
+    }
+    mips_fuses_emit_block(pf, addr_buf, dcfg);
+  }
 }
 
 void mips_hex_write(pfile_t *pf)
@@ -267,6 +328,15 @@ void mips_hex_write(pfile_t *pf)
 
     if ((MIPS_OP_LABEL == c->op) || (MIPS_OP_ORG == c->op)) {
       continue;                   /* labels / ORG take no space */
+    }
+    if (MIPS_OP_DATA == c->op) {
+      size_t k;
+
+      for (k = 0; k < c->data_sz; k++) {
+        pfile_write_hex(pf, (ulong) mips_hex_addr(pf, c->addr + k),
+            (unsigned char) c->data[k]);
+      }
+      continue;
     }
     word = mips_inst_encode(c);
     addr = c->addr;

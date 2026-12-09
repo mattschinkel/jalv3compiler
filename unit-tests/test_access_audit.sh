@@ -20,9 +20,8 @@
 #      dcc4f8a lesson);
 #   6. the audit is READ-ONLY: the image with the audit on is byte-identical
 #      to the image without it.
-#   7. U4-3: the FAT classification is produced -- with the fat gate on, a
-#      pointer deref classifies as FAT (kind=5); with the gate off it
-#      never does.
+#   7. U4-3: the FAT classification is produced -- a pointer deref over a
+#      chunked target classifies as FAT (kind=5) with the engine's default.
 #   8. U4-4: the plan-consistency check -- a clean compile prints no
 #      INCONSISTENT line, and the JALV2_ACCESS_AUDIT_FAULT hook (which breaks
 #      `kind` on purpose) makes it fire exactly once; the hook obeys the
@@ -77,14 +76,12 @@ rc_holed=$?
 ( cd "$WORK/plain" && JALV2_ACCESS_AUDIT=1 \
     "$CC" "${INC[@]}" 16f887_pointers.jal >log 2>&1 )
 rc_plain=$?
-# default silence: the pa witness without the env
-( cd "$WORK/fat" && JALV2_ACCESS_AUDIT=1 JALV2_FAT_POINTERS=1 \
+# the fat witness under the engine's default; FAT_FORCE keeps the unescaped
+# shape fat
+( cd "$WORK/fat" && JALV2_ACCESS_AUDIT=1 \
     JALV2_FAT_FORCE=1 "$CC" "${INC[@]}" 16f18857_picsim_fat_pointer.jal \
     >log 2>&1 )
 rc_fat=$?
-( cd "$WORK/fat_off" && JALV2_ACCESS_AUDIT=1 JALV2_FAT_POINTERS=0 \
-    "$CC" "${INC[@]}" 16f18857_picsim_fat_pointer.jal >log 2>&1 )
-rc_fat_off=$?
 ( cd "$WORK/fault" && JALV2_ACCESS_AUDIT=1 JALV2_ACCESS_AUDIT_FAULT=1 \
     "$CC" "${INC[@]}" 16f18857_picsim_pointer_array_200.jal >log 2>&1 )
 rc_fault=$?
@@ -156,16 +153,10 @@ fi
 
 # 7. U4-3: the FAT classification (kind=5) appears only with the fat gate on
 if [ $rc_fat -eq 0 ] && grep -q "kind=5 " "$WORK/fat/log"; then
-  echo "ok   the fat witness classifies as FAT (kind=5)"
+  echo "ok   the fat witness classifies as FAT (kind=5) with no switch set"
 else
   echo "FAIL: no FAT classification on the fat witness (rc=$rc_fat)"
   sed 's/^/     /' "$WORK/fat/log" | tail -6
-  fails=$((fails + 1))
-fi
-if [ $rc_fat_off -eq 0 ] && ! grep -q "kind=5" "$WORK/fat_off/log"; then
-  echo "ok   no FAT classification with the fat gate off"
-else
-  echo "FAIL: FAT appeared without JALV2_FAT_POINTERS"
   fails=$((fails + 1))
 fi
 

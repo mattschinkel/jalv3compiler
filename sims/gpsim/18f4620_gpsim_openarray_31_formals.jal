@@ -1,0 +1,70 @@
+-- ------------------------------------------------------
+-- Title: 18F4620 gpsim witness — 31 open-array formals reach clone-mask bit 62
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The string-clone flavour mask is 64 bits; a formal's bit is the
+--    member index of its pointer (member 0 is the return slot), so the
+--    31st open byte-array formal is bit 62, the top usable bit.  The
+--    classic targets were documented as unable to reach it because both
+--    the generic and cloned frames are volatile shared-RAM objects and a
+--    24-formal frame was said to overflow the 256-byte shared window.
+--    That was not the real cap: the 24-formal placement actually
+--    triggered a free-list underflow in pic_blist_remove() (removing a
+--    span that starts at 0 and covers a node's top left a phantom node
+--    over the whole address space), which collapsed every later
+--    placement.  With the underflow fixed the 31-formal frame pair
+--    places across the shared window and the data banks and runs.
+--
+--    This witness is the classic runtime proof of the widest clone: the
+--    store through the 31st formal must append at COUNT.
+--
+-- @gpsim_validate begin
+-- steps: 500000
+-- frequency_hz: 40000000
+-- expect byte v__check_step 1
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v_ok 1
+-- expect byte v_cnt 4
+-- expect byte v_b3 100
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+
+pragma target string_heap_size 64
+
+var string s
+var byte arr[8]
+var volatile byte ok = 0
+var volatile byte cnt = 0
+var volatile byte b3 = 0
+var volatile byte a0v = 0
+
+-- 31 open byte-array formals: the last formal's pointer is member 62,
+-- the top usable bit of the 64-bit clone mask
+procedure wide(byte in out a1[], byte in out a2[], byte in out a3[], byte in out a4[], byte in out a5[], byte in out a6[], byte in out a7[], byte in out a8[], byte in out a9[], byte in out a10[], byte in out a11[], byte in out a12[], byte in out a13[], byte in out a14[], byte in out a15[], byte in out a16[], byte in out a17[], byte in out a18[], byte in out a19[], byte in out a20[], byte in out a21[], byte in out a22[], byte in out a23[], byte in out a24[], byte in out a25[], byte in out a26[], byte in out a27[], byte in out a28[], byte in out a29[], byte in out a30[], byte in out a31[], byte in k, byte in v) is
+   a31[k] = v
+end procedure
+
+procedure run() is
+   regression_begin_run()
+   arr[0] = 9
+   s = "abc"
+   wide(arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, s, 3, "d")
+   cnt = COUNT(s)
+   b3 = s[3]
+   a0v = arr[0]
+   if (cnt == 4) & (b3 == "d") & (a0v == 9) then
+      ok = 1
+   else
+      _check_failed = true
+   end if
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+run()

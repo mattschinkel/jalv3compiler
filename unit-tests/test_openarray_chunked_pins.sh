@@ -3,19 +3,17 @@
 # Pins for the open-array-over-holes specialization
 # (fix_openarray_chunked_specialization): DIRECT calls with chunked
 # actuals compile and walk the chunks; the shapes that CANNOT be
-# specialized keep the clean refusals -- indirect (pointer) calls and
-# pointer binds.
+# specialized keep the clean refusals -- indirect (pointer) calls.
+# An ESCAPED pointer bind is specialized by the fat engine (it carries the
+# object id), so it is an acceptance arm, not a refusal.
+#
+# The fat-pointer engine is on by default; these pins state that mode by
+# running in it rather than forcing an env value.
 #
 # Usage: unit-tests/test_openarray_chunked_pins.sh [compiler]
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 CC=${1:-$REPO/bin/beta/jalv3-x86-64}
-
-# GATE MODE (T3): these baselines are the ENGINE-OFF behavior; pin it
-# explicitly so an ambient JALV2_FAT_POINTERS (e.g. after the default flip)
-# cannot change them.  Mode-specific arms set their own value per command.
-JALV2_FAT_POINTERS=0
-export JALV2_FAT_POINTERS
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -81,6 +79,21 @@ EOF
 expect_error "indirect_call_refuses" "$WORK/e2.jal" \
   "passed to a procedure as an open-array actual"
 
+# the same shape with the fat engine on: the refusal is about the INDIRECT
+# CALL (the callee's formal cannot bake one call site's chunk map), not about
+# the pointer representation, so the engine must not legalize it.  The
+# 2026-11-11 default flip lost this refusal and the shape compiled a wrong
+# image (b[200] read 0, not 9, on 16F18857/picsim and 16F887/gpsim).
+( cd "$WORK" && "$CC" \
+    -s "$REPO/third_party/jallib/lib" e2.jal >e2_fat.log 2>&1 )
+if grep -q "passed to a procedure as an open-array actual" "$WORK/e2_fat.log"; then
+  echo "ok   indirect_call_refuses with the fat engine on"
+else
+  echo "FAIL: indirect call over a chunked actual was accepted with the engine on:"
+  sed 's/^/     /' "$WORK/e2_fat.log" | tail -6
+  fails=$((fails + 1))
+fi
+
 # --- 3a: UNESCAPED pointer bind to a chunked array -> allowed; the
 # -------- derefs walk the chunks (escape analysis)
 cat > "$WORK/e3.jal" << 'X1'
@@ -99,7 +112,9 @@ r = p[k] - 43
 X1
 expect_clean "unescaped_pointer_bind_walks" "$WORK/e3.jal"
 
-# --- 3b: ESCAPED pointer bind (passed to a procedure) -> refusal
+# --- 3b: ESCAPED pointer bind (passed to a procedure) -> the fat engine
+# -------- gives the target an id, so the shape compiles and the deref
+# -------- dispatches at run time
 cat > "$WORK/e3b.jal" << 'X2'
 include 16f1455
 pragma target clock 16_000_000
@@ -113,8 +128,7 @@ arr[200] = 42
 q2[5] = 1
 r = arr[200]
 X2
-expect_error "escaped_pointer_bind_refuses" "$WORK/e3b.jal" \
-  "bound to a pointer"
+expect_clean "escaped_pointer_bind_walks" "$WORK/e3b.jal"
 
 # --- 3c: const-offset, const, and computed subscripts through a
 # -------- walked bind all walk now (offset-aware scratch + const

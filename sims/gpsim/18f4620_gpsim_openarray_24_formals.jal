@@ -1,0 +1,72 @@
+-- ------------------------------------------------------
+-- Title: 18F4620 gpsim witness — 24 open-array formals keep the data layout
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    A procedure with 24 `byte in out` open-array formals plus two
+--    trailing byte formals needs a 122-byte generic frame.  The frame
+--    places in the low shared window at 0x00..0x79, and the placement
+--    then drops that span from the DATA free list because the shared
+--    fallback removes it there too.  `pic_blist_remove()` derived the
+--    remaining node as `lo = hi + 1`, `hi = lo - 1`; with the span
+--    starting at 0 the second assignment underflowed to SIZE_MAX, the
+--    empty-node test `ptr->hi < ptr->lo` stayed false, and a phantom
+--    free node spanning the whole address space was left at the head of
+--    the list.  Every later group then "placed" at the same first base
+--    (0x0079): all globals aliased the string heap, `Data area` read 63,
+--    and the image was dead with 0 errors / 0 warnings.
+--
+--    This witness pins the fixed layout at runtime through distinct
+--    globals AND through the string clone at formal 24 (clone-mask bit
+--    46): the store through the string formal must append at COUNT.
+--
+-- @gpsim_validate begin
+-- steps: 500000
+-- frequency_hz: 40000000
+-- expect byte v__check_step 1
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v_ok 1
+-- expect byte v_cnt 4
+-- expect byte v_b3 100
+-- expect byte v_a0v 9
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+
+pragma target string_heap_size 64
+
+var string s
+var byte arr[8]
+var volatile byte ok = 0
+var volatile byte cnt = 0
+var volatile byte b3 = 0
+var volatile byte a0v = 0
+
+-- 24 open byte-array formals: the last formal's pointer member is 48, so
+-- the clone mask is bit 46 (0x400000000000)
+procedure many(byte in out a1[], byte in out a2[], byte in out a3[], byte in out a4[], byte in out a5[], byte in out a6[], byte in out a7[], byte in out a8[], byte in out a9[], byte in out a10[], byte in out a11[], byte in out a12[], byte in out a13[], byte in out a14[], byte in out a15[], byte in out a16[], byte in out a17[], byte in out a18[], byte in out a19[], byte in out a20[], byte in out a21[], byte in out a22[], byte in out a23[], byte in out a24[], byte in k, byte in v) is
+   a24[k] = v
+end procedure
+
+procedure run() is
+   regression_begin_run()
+   arr[0] = 9
+   s = "abc"
+   many(arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, s, 3, "d")
+   cnt = COUNT(s)
+   b3 = s[3]
+   a0v = arr[0]
+   if (cnt == 4) & (b3 == "d") & (a0v == 9) then
+      ok = 1
+   else
+      _check_failed = true
+   end if
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+run()

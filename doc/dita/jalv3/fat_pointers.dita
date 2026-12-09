@@ -2,7 +2,7 @@
 <!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
 "topic.dtd">
 <topic id="fat_pointers" xml:lang="en-US">
-  <title>Fat pointers and the engine switch</title>
+  <title>Fat pointers</title>
 
   <body>
     <p>JALv3 can compile pointers with a <i>fat</i> representation: a pointer
@@ -11,59 +11,65 @@
     constant array, a pseudo-variable, a routine, or a dynamic string without
     the compiler deciding at every site.</p>
 
-    <p>The engine is <b>on by default</b> since 2026-11-11. A pointer whose
-    binding is known locally is unchanged; only programs that keep a pointer
-    in memory pay for the tag. In the sample tree the 2,850 programs with no
-    stored pointer surface compile byte-identically, and the 90 that exercise
-    one grow by 2.6% of their code.</p>
+    <p>The engine is <b>on</b> since 2026-11-11 and there is no mode switch:
+    the classic pointer representation was removed on 2026-11-24. A pointer
+    whose binding is known locally is unchanged; only programs that keep a
+    pointer in memory pay for the tag. In the sample tree the 2,850 programs
+    with no stored pointer surface compile byte-identically, and the 90 that
+    exercise one grow by 2.6% of their code.</p>
 
     <section>
-      <title>Precedence</title>
+      <title>Choosing the 14-bit width</title>
 
-      <p>Each compile decides the mode in this order:</p>
+      <p>The only remaining per-program choice is the width of a pointer on
+      the 14-bit hybrid cores. The 3-byte form is the default there; a
+      RAM-tight, pointer-dense program can ask for the 2-byte form:</p>
 
-      <ol>
-        <li>the program's own <codeph>pragma target fat_pointers</codeph>;</li>
-        <li>the <codeph>JALV2_FAT_POINTERS</codeph> environment switch;</li>
-        <li>the default, on.</li>
-      </ol>
+      <codeblock>pragma target fat_pointers 2byte</codeblock>
 
-      <p>The pragma accepts <codeph>on</codeph>, <codeph>off</codeph>,
-      <codeph>3byte</codeph> and <codeph>2byte</codeph>. <codeph>off</codeph>
-      is the per-program opt-out:</p>
-
-      <codeblock>pragma target fat_pointers off</codeblock>
-
-      <p><codeph>3byte</codeph> and <codeph>2byte</codeph> only choose the
-      14-bit hybrid pointer width; the 3-byte form is the default there, and
-      <codeph>2byte</codeph> is the RAM-tight alternative.</p>
+      <p><codeph>3byte</codeph> selects the 3-byte form explicitly, and
+      <codeph>on</codeph> is accepted as a no-op (it is the engine's only
+      mode). <codeph>off</codeph> is a compile error: the classic
+      representation no longer exists.</p>
     </section>
 
     <section>
-      <title>Rolling back</title>
+      <title>The retired environment switch</title>
 
-      <p><codeph>JALV2_FAT_POINTERS=0</codeph> restores the classic
-      representation byte for byte in every program that does not set the
-      pragma. That classic mode is <b>deprecated</b>: the compiler prints one
-      <codeph>JALV2-NOTICE</codeph> line per compile, and the switch is
-      removed after this release. For a single program use the pragma above;
-      the environment switch is a whole-build escape hatch only.</p>
+      <p><codeph>JALV2_FAT_POINTERS</codeph> was the one-release rollback for
+      the default flip. It is retired and no longer selects a mode. A build
+      that still sets it is told so once:</p>
 
-      <codeblock>JALV2_FAT_POINTERS=0 jalv3-x86-64 -s lib program.jal</codeblock>
+      <ul>
+        <li><codeph>=0</codeph> (or <codeph>false</codeph>,
+        <codeph>no</codeph>, <codeph>off</codeph>) is a <b>compile error</b>:
+        the old images cannot be produced, and the compiler does not silently
+        hand back different ones.</li>
+        <li><codeph>=1</codeph> (or <codeph>true</codeph>, <codeph>yes</codeph>,
+        <codeph>on</codeph>) prints one <codeph>JALV2-RETIRED</codeph> notice
+        and compiles normally.</li>
+        <li>an invalid value keeps the usual <codeph>JALV2-SWITCH</codeph>
+        warning.</li>
+      </ul>
+
+      <p>There is no per-program opt-out; use
+      <codeph>pragma target fat_pointers 2byte</codeph> for the RAM-tight 14H
+      form. <codeph>jalv3-x86-64 --features</codeph> (alias
+      <codeph>-v</codeph>) reports the engine as always on.</p>
     </section>
 
     <section>
       <title>Checked switch values</title>
 
-      <p>Every <codeph>JALV2_*</codeph> switch follows one rule: an unset or
-      empty value means the default; <codeph>1</codeph>, <codeph>true</codeph>,
-      <codeph>yes</codeph> and <codeph>on</codeph> mean on;
-      <codeph>0</codeph>, <codeph>false</codeph>, <codeph>no</codeph> and
+      <p>Every remaining <codeph>JALV2_*</codeph> switch follows one rule: an
+      unset or empty value means the default; <codeph>1</codeph>,
+      <codeph>true</codeph>, <codeph>yes</codeph> and <codeph>on</codeph> mean
+      on; <codeph>0</codeph>, <codeph>false</codeph>, <codeph>no</codeph> and
       <codeph>off</codeph> mean off, case-insensitively and ignoring
       surrounding whitespace. Any other value is reported once with the code
       <codeph>JALV2-SWITCH</codeph> and the default is used, so a typo cannot
-      flip a mode silently. <codeph>jalv3-x86-64 --features</codeph> (alias
-      <codeph>-v</codeph>) prints the effective modes before compiling.</p>
+      flip a mode silently. <codeph>JALV2_FAT_PTR3</codeph> is the 14H width
+      test override.</p>
     </section>
   </body>
 </topic>

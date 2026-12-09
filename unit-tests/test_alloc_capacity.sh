@@ -18,11 +18,9 @@ set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 CC=${1:-$REPO/bin/beta/jalv3-x86-64}
 
-# GATE MODE (T3): these baselines are the ENGINE-OFF behavior; pin it
-# explicitly so an ambient JALV2_FAT_POINTERS (e.g. after the default flip)
-# cannot change them.  Mode-specific arms set their own value per command.
-JALV2_FAT_POINTERS=0
-export JALV2_FAT_POINTERS
+# The fat-pointer engine is on by default, so the 14H pointer rows measure
+# the engine's 3-byte form.  The 2-byte form is a per-program choice
+# (`pragma target fat_pointers 2byte`) and is covered by the fat pin.
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -75,7 +73,10 @@ max_for() { # $1 dev, $2 class, $3 hi -> max n (or -1)
 }
 
 # device      class     pinned   search ceiling
-# The pinned numbers are the 2026-11-08 measurements on the P3b binary.
+# The pinned numbers are the 2026-11-08 P3b set except the 14H pointer rows,
+# re-measured on 2026-11-24 for the engine's 3-byte form (16F18857
+# 2039 -> 1359, 12F1840 119 -> 79).  `pragma target fat_pointers 2byte`
+# still measures the old numbers.
 while read -r dev cls want hi; do
   [ -n "${dev:-}" ] || continue
   case "$dev" in \#*) continue ;; esac
@@ -104,7 +105,7 @@ done <<'TABLE'
 16f18857  word    2039  40000
 16f18857  dword   1019  20000
 16f18857  bit    32632  60000
-16f18857  pointer 2039   4000
+16f18857  pointer 1359   4000
 16f887    byte     351  40000
 16f887    word     175  40000
 16f887    dword     87  20000
@@ -114,7 +115,7 @@ done <<'TABLE'
 12f1840   word     119  40000
 12f1840   dword     59  20000
 12f1840   bit     1912  60000
-12f1840   pointer  119   4000
+12f1840   pointer  79    4000
 TABLE
 
 echo ""

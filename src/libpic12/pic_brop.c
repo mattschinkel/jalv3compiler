@@ -1101,10 +1101,22 @@ void pic_code_branch_optimize(pfile_t* pf)
 					if (PIC_OPCODE_CALL == pic_code_op_get(code)) {
 						/* is this call followed by return? if yes, make it a goto */
 						pic_code_t code_tmp;
+						boolean_t  rp_clear;
 
+						/* JALV2_RP_CALL_CLEAR puts the callee-exit clears
+						 * between the call and this return; they are dead on a
+						 * tail call, so look past them or every tail call in
+						 * the program turns back into call+return. */
+						rp_clear = (boolean_t) (pic_is_14bit(pf)
+							&& pic_env_on_default("JALV2_RP_CALL_CLEAR", BOOLEAN_TRUE));
 						code_tmp = pic_code_next_get(code);
 						while (code_tmp
-							&& (PIC_OPCODE_NONE == pic_code_op_get(code_tmp))) {
+							&& ((PIC_OPCODE_NONE == pic_code_op_get(code_tmp))
+								|| (rp_clear
+									&& ((PIC_OPCODE_DATALO_CLR == pic_code_op_get(code_tmp))
+										|| (PIC_OPCODE_DATALO_SET == pic_code_op_get(code_tmp))
+										|| (PIC_OPCODE_DATAHI_CLR == pic_code_op_get(code_tmp))
+										|| (PIC_OPCODE_DATAHI_SET == pic_code_op_get(code_tmp)))))) {
 							code_tmp = pic_code_next_get(code_tmp);
 						}
 						if (PIC_OPCODE_RETURN == pic_code_op_get(code_tmp)) {

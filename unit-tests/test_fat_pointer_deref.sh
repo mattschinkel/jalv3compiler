@@ -3,15 +3,15 @@
 #
 # F2b/F3a: the fat-pointer deref.  A 200-byte array on the 16F18857 cannot be
 # placed contiguously, so binding a pointer to it used to be refused by the
-# pointer-target contiguity rule.  With the phase gate on
-# (JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1) the bind stores the object id in
+# pointer-target contiguity rule.  With the test-only FORCE hook
+# (JALV2_FAT_FORCE=1) the unescaped bind stores the object id in
 # the tag and the deref dispatches on it, walking the object's chunks.
 #
 # Checks:
-#   1. the witness compiles clean with the gate off AND on;
-#   2. the gate changes the image (the per-id dispatch, `xorlw id`, is only
-#      in the on build) -- otherwise the witness proves nothing;
-#   3. with the picsim engine available, the on build PASSES at run time.
+#   1. the witness compiles clean without and with FORCE;
+#   2. FORCE changes the image (the table dispatch is only in the forced
+#      build) -- otherwise the witness proves nothing;
+#   3. with the picsim engine available, the forced build PASSES at run time.
 #
 # Usage: unit-tests/test_fat_pointer_deref.sh [compiler]
 set -u
@@ -28,18 +28,18 @@ cp "$WIT" "$WORK/off/"; cp "$WIT" "$WORK/on/"
 
 ( cd "$WORK/off" && "$CC" "${INC[@]}" 16f18857_picsim_fat_pointer.jal >log 2>&1 )
 rc_off=$?
-( cd "$WORK/on" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+( cd "$WORK/on" && JALV2_FAT_FORCE=1 \
     "$CC" "${INC[@]}" 16f18857_picsim_fat_pointer.jal >log 2>&1 )
 rc_on=$?
 if [ $rc_off -eq 0 ] && grep -q "0 errors" "$WORK/off/log"; then
-  echo "ok   gate off: the witness compiles"
+  echo "ok   linear (no FORCE): the witness compiles"
 else
-  echo "FAIL: gate off build failed"; sed 's/^/     /' "$WORK/off/log"; fails=$((fails + 1))
+  echo "FAIL: linear build failed"; sed 's/^/     /' "$WORK/off/log"; fails=$((fails + 1))
 fi
 if [ $rc_on -eq 0 ] && grep -q "0 errors" "$WORK/on/log"; then
-  echo "ok   gate on: the chunked bind compiles (the contiguity rule yields)"
+  echo "ok   forced fat: the chunked bind compiles (the contiguity rule yields)"
 else
-  echo "FAIL: gate on build failed"; sed 's/^/     /' "$WORK/on/log"; fails=$((fails + 1))
+  echo "FAIL: forced build failed"; sed 's/^/     /' "$WORK/on/log"; fails=$((fails + 1))
 fi
 off_x=$(grep -c xorlw "$WORK/off/16f18857_picsim_fat_pointer.asm" 2>/dev/null)
 on_x=$(grep -c xorlw "$WORK/on/16f18857_picsim_fat_pointer.asm" 2>/dev/null)
@@ -47,7 +47,7 @@ on_seg=$(grep -c "call.*pic_fat_seg_addr" \
     "$WORK/on/16f18857_picsim_fat_pointer.asm" 2>/dev/null)
 if [ "${off_x:-0}" -eq 0 ] && [ "${on_x:-0}" -eq 0 ] \
     && [ "${on_seg:-0}" -ge 4 ]; then
-  echo "ok   the gate-on build dispatches through the table ($on_seg seg_addr calls, 0 compares)"
+  echo "ok   the forced build dispatches through the table ($on_seg seg_addr calls, 0 compares)"
 else
   echo "FAIL: dispatch shape (off=$off_x on=$on_x on_seg=$on_seg)"
   fails=$((fails + 1))
@@ -68,9 +68,9 @@ else
 fi
 if cmp -s "$WORK/off/16f18857_picsim_fat_pointer.hex" \
     "$WORK/on/16f18857_picsim_fat_pointer.hex"; then
-  echo "FAIL: the gate did not change the image"; fails=$((fails + 1))
+  echo "FAIL: FORCE did not change the image"; fails=$((fails + 1))
 else
-  echo "ok   the gate changes the image"
+  echo "ok   FORCE changes the image"
 fi
 
 # --- F3: an ESCAPED bind is fat with the feature on and NO knob -----------
@@ -108,7 +108,7 @@ forever loop
 end loop
 JAL
 
-( cd "$WORK/esc" && JALV2_FAT_POINTERS=1 JALV2_FAT_PTR3=off "$CC" "${INC[@]}" \
+( cd "$WORK/esc" && JALV2_FAT_PTR3=off "$CC" "${INC[@]}" \
     16f18857_fat_pointer_escape.jal >log 2>&1 )
 if grep -q "0 errors" "$WORK/esc/log"; then
   echo "ok   escaped bind: fat without the knob"
@@ -161,7 +161,7 @@ forever loop
 end loop
 JAL
 sed '/b4\[200\]/d; /p4 as var/d; /p4 is/d' "$WORK/cap/cap4.jal" > "$WORK/cap/cap3.jal"
-( cd "$WORK/cap" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 JALV2_FAT_PTR3=off \
+( cd "$WORK/cap" && JALV2_FAT_FORCE=1 JALV2_FAT_PTR3=off \
     "$CC" "${INC[@]}" cap4.jal >log4 2>&1 )
 cap_ct=$(grep -c "too many address-taken multi-segment objects" "$WORK/cap/log4")
 if [ "${cap_ct:-0}" -eq 1 ] && grep -q "3 ids on this core" "$WORK/cap/log4"; then
@@ -170,7 +170,7 @@ else
   echo "FAIL: the id cap diagnostic (count=$cap_ct)"; sed 's/^/     /' "$WORK/cap/log4" | head -6
   fails=$((fails + 1))
 fi
-( cd "$WORK/cap" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 JALV2_FAT_PTR3=off \
+( cd "$WORK/cap" && JALV2_FAT_FORCE=1 JALV2_FAT_PTR3=off \
     "$CC" "${INC[@]}" cap3.jal >log3 2>&1 )
 if grep -q "0 errors" "$WORK/cap/log3"; then
   echo "ok   3 fat objects on 14H: compiles"
@@ -200,7 +200,7 @@ if p[i] != 101 then bad = 1 end if
 forever loop
 end loop
 JAL
-( cd "$WORK/c14" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 "$CC" "${INC[@]}" \
+( cd "$WORK/c14" && JALV2_FAT_FORCE=1 "$CC" "${INC[@]}" \
     c14.jal >log 2>&1 )
 if grep -q "0 errors" "$WORK/c14/log"; then
   echo "ok   classic 14: the chunked fat bind compiles"
@@ -216,9 +216,10 @@ else
   echo "FAIL: classic 14 tag/dispatch (tag=$c14_tag seg=$c14_seg)"; fails=$((fails + 1))
 fi
 
-# --- F4a: `pragma target fat_pointers on|off` is packaged with the program -
-# A program can opt in without an environment variable, and a pragma is
-# AUTHORITATIVE (off wins even with JALV2_FAT_POINTERS=1 set).
+# --- F4a: `pragma target fat_pointers` is packaged with the program --------
+# `on` is accepted as a no-op (the engine is the only mode), `3byte`/`2byte`
+# choose the 14H width, and `off` is a compile error: the classic
+# representation was removed on 2026-11-24.
 mkdir -p "$WORK/pragma"
 cat > "$WORK/pragma/body.jal" <<'JAL'
 include 16f887
@@ -247,48 +248,37 @@ cp "$WORK/pragma/body.jal" "$WORK/pragma/none.jal"
 cp "$WORK/pragma/body.jal" "$WORK/pragma/bad.jal"
 sed -i '1i pragma target fat_pointers maybe' "$WORK/pragma/bad.jal"
 
-( cd "$WORK/pragma" && env -u JALV2_FAT_POINTERS "$CC" "${INC[@]}" on.jal >on.log 2>&1 )
+( cd "$WORK/pragma" && "$CC" "${INC[@]}" on.jal >on.log 2>&1 )
 if grep -q "0 errors" "$WORK/pragma/on.log" \
     && [ "$(grep -c "call.*pic_fat_seg_addr" "$WORK/pragma/on.asm" 2>/dev/null)" -ge 2 ]; then
-  echo "ok   pragma fat_pointers on: fat without any environment variable"
+  echo "ok   pragma fat_pointers on: accepted as a no-op (fat dispatch present)"
 else
-  echo "FAIL: the pragma did not enable the engine"
+  echo "FAIL: the pragma on value broke the engine"
   tail -4 "$WORK/pragma/on.log" | sed 's/^/     /'; fails=$((fails + 1))
 fi
 
-if ( cd "$WORK/pragma" && JALV2_FAT_POINTERS=1 "$CC" "${INC[@]}" off.jal >off.log 2>&1 ); then
-  echo "FAIL: pragma off was overridden by JALV2_FAT_POINTERS=1"
+if ( cd "$WORK/pragma" && "$CC" "${INC[@]}" off.jal >off.log 2>&1 ); then
+  echo "FAIL: pragma fat_pointers off was accepted"
   fails=$((fails + 1))
+elif grep -q "classic pointer representation was removed" "$WORK/pragma/off.log"; then
+  echo "ok   pragma fat_pointers off: refused with the removal diagnostic"
 else
-  echo "ok   pragma fat_pointers off wins over the environment"
+  echo "FAIL: no diagnostic for pragma off"; tail -4 "$WORK/pragma/off.log" | sed 's/^/     /'
+  fails=$((fails + 1))
 fi
 
-if ( cd "$WORK/pragma" && env -u JALV2_FAT_POINTERS "$CC" "${INC[@]}" none.jal >none.log 2>&1 ) \
+if ( cd "$WORK/pragma" && "$CC" "${INC[@]}" none.jal >none.log 2>&1 ) \
     && [ "$(grep -c "call.*pic_fat_seg_addr" "$WORK/pragma/none.asm" 2>/dev/null)" -ge 2 ]; then
-  echo "ok   no pragma, no env: the default enables the engine"
+  echo "ok   no pragma: the default is the fat engine"
 else
   echo "FAIL: the default no longer enables the engine"
   tail -4 "$WORK/pragma/none.log" | sed 's/^/     /'; fails=$((fails + 1))
 fi
 
-if ( cd "$WORK/pragma" && JALV2_FAT_POINTERS=0 "$CC" "${INC[@]}" none.jal >classic.log 2>&1 ); then
-  echo "FAIL: JALV2_FAT_POINTERS=0 was ignored"
-  fails=$((fails + 1))
-else
-  echo "ok   JALV2_FAT_POINTERS=0 still restores the classic refusal"
-fi
-
-if ( cd "$WORK/pragma" && JALV2_FAT_POINTERS=1 "$CC" "${INC[@]}" none.jal >env.log 2>&1 ) \
-    && [ "$(grep -c "call.*pic_fat_seg_addr" "$WORK/pragma/none.asm" 2>/dev/null)" -ge 2 ]; then
-  echo "ok   no pragma + JALV2_FAT_POINTERS=1 still enables the engine"
-else
-  echo "FAIL: the env path no longer works"; fails=$((fails + 1))
-fi
-
-if ( cd "$WORK/pragma" && env -u JALV2_FAT_POINTERS "$CC" "${INC[@]}" bad.jal >bad.log 2>&1 ); then
+if ( cd "$WORK/pragma" && "$CC" "${INC[@]}" bad.jal >bad.log 2>&1 ); then
   echo "FAIL: a bad pragma value was accepted"
   fails=$((fails + 1))
-elif grep -q "pragma target fat_pointers expects on or off" "$WORK/pragma/bad.log"; then
+elif grep -q "pragma target fat_pointers expects on, 3byte or 2byte" "$WORK/pragma/bad.log"; then
   echo "ok   a bad pragma value is reported"
 else
   echo "FAIL: no diagnostic for a bad pragma value"; fails=$((fails + 1))
@@ -331,7 +321,7 @@ sed 's/expect byte v_rom 51/expect byte v_rom 52/' "$WORK/rom/rom.jal" \
     > "$WORK/rom/rom_neg.jal"
 ROM_PICSIM="${PICSIM_DIR:-$REPO/../tmp/picsim-try/picsim}"
 if [ -x "$ROM_PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WORK/rom/rom.jal" \
       --picsim "$ROM_PICSIM" --compiler "$CC" > "$WORK/rom/pos.log" 2>&1 ); then
     echo "ok   a ROM const pointer coexists with a fat RAM pointer"
@@ -339,7 +329,7 @@ if [ -x "$ROM_PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
     echo "FAIL: ROM + fat RAM coexistence"; tail -10 "$WORK/rom/pos.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WORK/rom/rom_neg.jal" \
       --picsim "$ROM_PICSIM" --compiler "$CC" > "$WORK/rom/neg.log" 2>&1 ); then
     echo "FAIL: the ROM arm's negative control PASSED"
@@ -383,7 +373,7 @@ JAL
 sed 's/expect byte v_got2 38/expect byte v_got2 39/' "$WORK/esc14/esc.jal" \
     > "$WORK/esc14/esc_neg.jal"
 if command -v gpsim >/dev/null 2>&1; then
-  if ( cd "$WORK/esc14" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$WORK/esc14" && \
       bash "$REPO/sims/jal_gpsim_validate.sh" --compiler "$CC" --quiet \
       -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
       "$WORK/esc14/esc.jal" > pos.log 2>&1 ); then
@@ -392,7 +382,7 @@ if command -v gpsim >/dev/null 2>&1; then
     echo "FAIL: classic 14 escaped deref measurement"; tail -10 "$WORK/esc14/pos.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$WORK/esc14" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$WORK/esc14" && \
       bash "$REPO/sims/jal_gpsim_validate.sh" --compiler "$CC" --quiet \
       -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
       "$WORK/esc14/esc_neg.jal" > neg.log 2>&1 ); then
@@ -430,7 +420,7 @@ check()
 forever loop
 end loop
 JAL
-( cd "$WORK/p3def" && JALV2_FAT_POINTERS=1 "$CC" "${INC[@]}" def.jal >log 2>&1 )
+( cd "$WORK/p3def" && "$CC" "${INC[@]}" def.jal >log 2>&1 )
 def_tag=$(awk '/movwf +v_p\+2/{print prev} {prev=$0}' "$WORK/p3def/def.asm" 2>/dev/null | grep -c "movlw *1$")
 def_mask=$(grep -c "andlw *127" "$WORK/p3def/def.asm" 2>/dev/null)
 if grep -q "0 errors" "$WORK/p3def/log" && [ "${def_tag:-0}" -ge 1 ] && [ "${def_mask:-0}" -ge 1 ]; then
@@ -503,7 +493,7 @@ r = p1[37] + p2[37] + p3[37] + p4[37]
 forever loop
 end loop
 JAL
-( cd "$WORK/p3" && env -u JALV2_FAT_POINTERS "$CC" "${INC[@]}" four.jal \
+( cd "$WORK/p3" && "$CC" "${INC[@]}" four.jal \
     >four.log 2>&1 )
 if grep -q "0 errors" "$WORK/p3/four.log"; then
   echo "ok   pragma 3byte: 4 fat objects compile on 14H (127 ids)"
@@ -513,7 +503,7 @@ else
 fi
 P3_PICSIM="${PICSIM_DIR:-$REPO/../tmp/picsim-try/picsim}"
 if [ -x "$P3_PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && env -u JALV2_FAT_POINTERS \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/p3/p3.jal" \
       --picsim "$P3_PICSIM" --compiler "$CC" > "$WORK/p3/pos.log" 2>&1 ); then
     echo "ok   pragma 3byte: escaped deref measures 38 (3-byte pointer)"
@@ -521,7 +511,7 @@ if [ -x "$P3_PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
     echo "FAIL: pragma 3byte measurement"; tail -8 "$WORK/p3/pos.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && env -u JALV2_FAT_POINTERS \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/p3/p3_neg.jal" \
       --picsim "$P3_PICSIM" --compiler "$CC" > "$WORK/p3/neg.log" 2>&1 ); then
     echo "FAIL: pragma 3byte negative control PASSED"
@@ -575,7 +565,7 @@ sed 's/expect byte v_got2 38/expect byte v_got2 39/' "$WORK/esc14h/esc.jal" \
 
 PICSIM="${PICSIM_DIR:-$REPO/../tmp/picsim-try/picsim}"
 if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/esc14h/esc.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/esc14h/pos.log" 2>&1 ); then
     echo "ok   14H escaped deref: const + dynamic = 38 (measurement)"
@@ -583,7 +573,7 @@ if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
     echo "FAIL: 14H escaped deref measurement"; tail -10 "$WORK/esc14h/pos.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/esc14h/esc_neg.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/esc14h/neg.log" 2>&1 ); then
     echo "FAIL: the 14H negative control PASSED (the arm cannot fail)"
@@ -606,7 +596,7 @@ cp "$WIT" "$WORK/real/"
 sed 's/if p\[i\] != 101 then bad = 1 end if/if p[i] != 102 then bad = 1 end if/' \
     "$WIT" > "$WORK/real/wit_neg.jal"
 if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WIT" --picsim "$PICSIM" \
       --compiler "$CC" > "$WORK/real/pos.log" 2>&1 ); then
     echo "ok   tracked witness: const 0/37/199 + dynamic 100 all measure"
@@ -614,7 +604,7 @@ if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
     echo "FAIL: tracked witness run"; tail -8 "$WORK/real/pos.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WORK/real/wit_neg.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/real/neg.log" 2>&1 ); then
     echo "FAIL: tracked witness negative control PASSED"
@@ -659,7 +649,7 @@ JAL
 sed 's/expect word v_got 101/expect word v_got 102/' "$WORK/wsize/w.jal" \
     > "$WORK/wsize/w_neg.jal"
 if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WORK/wsize/w.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/wsize/pos.log" 2>&1 ); then
     echo "ok   dynamic fat subscript at a >255 byte offset on a word array"
@@ -667,7 +657,7 @@ if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
     echo "FAIL: word-array dynamic subscript"; tail -8 "$WORK/wsize/pos.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WORK/wsize/w_neg.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/wsize/neg.log" 2>&1 ); then
     echo "FAIL: word-array negative control PASSED"
@@ -719,7 +709,7 @@ end loop
 JAL
 sed 's/if (wb - wa) <= 100 then bad = 2 end if/if (wb - wa) > 100 then bad = 2 else bad = 0 end if/' \
     "$WORK/whereis/w.jal" > "$WORK/whereis/w_neg.jal"
-( cd "$WORK/whereis" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+( cd "$WORK/whereis" && JALV2_FAT_FORCE=1 \
     "$CC" "${INC[@]}" w.jal >log 2>&1 )
 if grep -q "0 errors" "$WORK/whereis/log"; then
   echo "ok   WHEREIS of a chunked element compiles"
@@ -728,7 +718,7 @@ else
   fails=$((fails + 1))
 fi
 if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WORK/whereis/w.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/whereis/pos.log" 2>&1 ); then
     echo "ok   WHEREIS of a chunked element is the physical address"
@@ -736,7 +726,7 @@ if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
     echo "FAIL: WHEREIS chunk resolution"; tail -8 "$WORK/whereis/pos.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WORK/whereis/w_neg.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/whereis/neg.log" 2>&1 ); then
     echo "FAIL: WHEREIS negative control PASSED"
@@ -800,7 +790,7 @@ JAL
 sed 's/expect byte v_bad 0/expect byte v_bad 5/' "$WORK/size/size.jal" \
     > "$WORK/size/size_neg.jal"
 cp "$WORK/size/size.jal" "$WORK/size/table/"
-( cd "$WORK/size/table" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+( cd "$WORK/size/table" && JALV2_FAT_FORCE=1 \
     "$CC" "${INC[@]}" size.jal >log 2>&1 )
 insn_ct() {
   awk '{ line=$0; sub(/^[ \t]+/,"",line);
@@ -826,7 +816,7 @@ else
   tail -4 "$WORK/size/table/log" | sed 's/^/     /'; fails=$((fails + 1))
 fi
 if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WORK/size/size.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/size/pos.log" 2>&1 ); then
     echo "ok   F2d size: 3 objects x 3 sites all read back"
@@ -834,7 +824,7 @@ if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
     echo "FAIL: F2d size run"; tail -8 "$WORK/size/pos.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+  if ( cd "$REPO" && JALV2_FAT_FORCE=1 \
       python3 sims/picsim_validate_engine.py "$WORK/size/size_neg.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/size/neg.log" 2>&1 ); then
     echo "FAIL: F2d size negative control PASSED"
@@ -881,7 +871,7 @@ end loop
 JALS
 sed 's/expect byte v_s0 10/expect byte v_s0 11/' "$WORK/slot/s.jal" \
     > "$WORK/slot/s_neg.jal"
-( cd "$WORK/slot" && JALV2_FAT_POINTERS=1 "$CC" "${INC[@]}" s.jal >log 2>&1 )
+( cd "$WORK/slot" && "$CC" "${INC[@]}" s.jal >log 2>&1 )
 if grep -q "0 errors" "$WORK/slot/log"; then
   echo "ok   pointer-slot element binds compile"
 else
@@ -898,7 +888,7 @@ else
   fails=$((fails + 1))
 fi
 if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/slot/s.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/slot/pos.log" 2>&1 ); then
     echo "ok   pointer slots: pa[0] = 10 and pa[1] = 50 (measurement)"
@@ -906,7 +896,7 @@ if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
     echo "FAIL: pointer-slot element bind measurement"; tail -8 "$WORK/slot/pos.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/slot/s_neg.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/slot/neg.log" 2>&1 ); then
     echo "FAIL: pointer-slot negative control PASSED (the arm cannot fail)"
@@ -924,7 +914,7 @@ sed -e 's/include 16f18857/include 16f887/' -e '/pragma target clock/d' \
 sed 's/expect byte v_s0 10/expect byte v_s0 11/' "$WORK/slot/s14.jal" \
     > "$WORK/slot/s14_neg.jal"
 if command -v gpsim >/dev/null 2>&1; then
-  if ( cd "$WORK/slot" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$WORK/slot" && \
       bash "$REPO/sims/jal_gpsim_validate.sh" --compiler "$CC" --quiet \
       -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
       "$WORK/slot/s14.jal" > pos14.log 2>&1 ); then
@@ -933,7 +923,7 @@ if command -v gpsim >/dev/null 2>&1; then
     echo "FAIL: classic 14 pointer-slot measurement"; tail -8 "$WORK/slot/pos14.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$WORK/slot" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$WORK/slot" && \
       bash "$REPO/sims/jal_gpsim_validate.sh" --compiler "$CC" --quiet \
       -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
       "$WORK/slot/s14_neg.jal" > neg14.log 2>&1 ); then
@@ -952,9 +942,8 @@ fi
 # unescaped bind walk (the subscript it added was the slot BYTE offset, not a
 # pointee offset) and resolved object offset 0, so it read big[0] and never
 # consulted the slot's runtime value.  Element 100 is deliberately in a LATER
-# chunk, so the slot store must also carry the element's chunk-resolved
-# PHYSICAL address.  The defect is not fat-specific (it reproduces gate off),
-# so both gates are measured; the 14H and classic-14 encodings differ.
+# chunk, so the slot store must carry the element's chunk-resolved PHYSICAL
+# address.  The 14H and classic-14 encodings differ.
 G3W="$REPO/sims/gpsim/16f887_gpsim_pointer_slot_chunked_elem.jal"
 mkdir -p "$WORK/g3"
 # the tracked witness is the classic-14 form; the 14H form swaps the device
@@ -964,32 +953,28 @@ sed -e 's/include 16f887/include 16f18857/' \
     -e 's/@gpsim_validate/@picsim_validate/g' \
     -e '/^include 16f18857$/a pragma target clock 4_000_000\npragma target WDT DISABLED' \
     "$G3W" > "$WORK/g3/g3_14h.jal"
-cp "$WORK/g3/g3_14h.jal" "$WORK/g3/g3_14h_off.jal"
 sed 's/expect byte v_s0 101/expect byte v_s0 102/' "$WORK/g3/g3_14h.jal" \
     > "$WORK/g3/g3_14h_neg.jal"
 cp "$G3W" "$WORK/g3/g3_14.jal"
-cp "$G3W" "$WORK/g3/g3_14_off.jal"
 sed 's/expect byte v_s0 101/expect byte v_s0 102/' "$G3W" \
     > "$WORK/g3/g3_14_neg.jal"
 
-( cd "$WORK/g3" && JALV2_FAT_POINTERS=1 "$CC" "${INC[@]}" g3_14h.jal >on14h.log 2>&1 )
-( cd "$WORK/g3" && env -u JALV2_FAT_POINTERS "$CC" "${INC[@]}" g3_14h_off.jal >off14h.log 2>&1 )
-if grep -q "0 errors" "$WORK/g3/on14h.log" && grep -q "0 errors" "$WORK/g3/off14h.log"; then
-  echo "ok   G3 14H: the chunked-slot witness compiles on both gates"
+( cd "$WORK/g3" && "$CC" "${INC[@]}" g3_14h.jal >on14h.log 2>&1 )
+if grep -q "0 errors" "$WORK/g3/on14h.log"; then
+  echo "ok   G3 14H: the chunked-slot witness compiles"
 else
-  echo "FAIL: G3 14H build"; tail -4 "$WORK/g3/on14h.log" "$WORK/g3/off14h.log" | sed 's/^/     /'
+  echo "FAIL: G3 14H build"; tail -4 "$WORK/g3/on14h.log" | sed 's/^/     /'
   fails=$((fails + 1))
 fi
-( cd "$WORK/g3" && JALV2_FAT_POINTERS=1 "$CC" "${INC[@]}" g3_14.jal >on14.log 2>&1 )
-( cd "$WORK/g3" && env -u JALV2_FAT_POINTERS "$CC" "${INC[@]}" g3_14_off.jal >off14.log 2>&1 )
-if grep -q "0 errors" "$WORK/g3/on14.log" && grep -q "0 errors" "$WORK/g3/off14.log"; then
-  echo "ok   G3 classic 14: the chunked-slot witness compiles on both gates"
+( cd "$WORK/g3" && "$CC" "${INC[@]}" g3_14.jal >on14.log 2>&1 )
+if grep -q "0 errors" "$WORK/g3/on14.log"; then
+  echo "ok   G3 classic 14: the chunked-slot witness compiles"
 else
-  echo "FAIL: G3 classic 14 build"; tail -4 "$WORK/g3/on14.log" "$WORK/g3/off14.log" | sed 's/^/     /'
+  echo "FAIL: G3 classic 14 build"; tail -4 "$WORK/g3/on14.log" | sed 's/^/     /'
   fails=$((fails + 1))
 fi
-# encoding (gate-on 14H): the slot must hold the CHUNK-RESOLVED address, not
-# the linear object base + 100, and the deref must load the SLOT -- not call
+# encoding (14H): the slot must hold the CHUNK-RESOLVED address, not the
+# linear object base + 100, and the deref must load the SLOT -- not call
 # big's chunk walk at object offset 0.
 g3_big=$(awk '$1 == "v_big" { print $3 }' "$WORK/g3/g3_14h.asm" 2>/dev/null)
 g3_stored=$(awk '/movwf +v_pa[ ]*$/ { print prev; exit } { prev = $0 }' \
@@ -1017,10 +1002,8 @@ else
 fi
 
 # G3 control: a slot whose POINTEE is an ARRAY (`pa[0] is big`, then
-# `pa[0][100]`) now dispatches under the fat engine (design D4): the slot
-# holds `(id(big), 0)` and the deref adds the constant subscript 100.
-# Gate-off keeps the walked-bind path (the old NOT_FAT_BIND recipe row is
-# retired: the engine-off bind never consults the table).  Slot 1 is
+# `pa[0][100]`) dispatches under the fat engine (design D4): the slot holds
+# `(id(big), 0)` and the deref adds the constant subscript 100.  Slot 1 is
 # off by the slot stride on HEAD too, so only slot 0 is measured (the
 # pre-existing gap for k>0 stays recorded).
 cat > "$WORK/g3/g3_arr.jal" <<'JALG3A'
@@ -1046,49 +1029,32 @@ end loop
 JALG3A
 sed 's/expect byte v_g0 101/expect byte v_g0 102/' "$WORK/g3/g3_arr.jal" \
     > "$WORK/g3/g3_arr_neg.jal"
-( cd "$WORK/g3" && JALV2_FAT_POINTERS=1 "$CC" "${INC[@]}" g3_arr.jal >arr_on.log 2>&1 )
-( cd "$WORK/g3" && env -u JALV2_FAT_POINTERS "$CC" "${INC[@]}" g3_arr.jal >arr_off.log 2>&1 )
-if grep -q "0 errors" "$WORK/g3/arr_on.log" && grep -q "0 errors" "$WORK/g3/arr_off.log"; then
-  echo "ok   G3 control: the pointer-to-ARRAY slot compiles on both gates"
+( cd "$WORK/g3" && "$CC" "${INC[@]}" g3_arr.jal >arr.log 2>&1 )
+if grep -q "0 errors" "$WORK/g3/arr.log"; then
+  echo "ok   G3 control: the pointer-to-ARRAY slot compiles"
 else
-  echo "FAIL: G3 pointer-to-array slot build"; tail -4 "$WORK/g3/arr_on.log" | sed 's/^/     /'
+  echo "FAIL: G3 pointer-to-array slot build"; tail -4 "$WORK/g3/arr.log" | sed 's/^/     /'
   fails=$((fails + 1))
 fi
 
 if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/g3/g3_14h.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/g3/pos14h.log" 2>&1 ); then
-    echo "ok   G3 14H gate on: pa[0] (chunk 2) = 101, pa[1] = 50 (measurement)"
+    echo "ok   G3 14H: pa[0] (chunk 2) = 101, pa[1] = 50 (measurement)"
   else
-    echo "FAIL: G3 14H gate-on measurement"; tail -8 "$WORK/g3/pos14h.log" | sed 's/^/     /'
+    echo "FAIL: G3 14H measurement"; tail -8 "$WORK/g3/pos14h.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && env -u JALV2_FAT_POINTERS \
-      python3 sims/picsim_validate_engine.py "$WORK/g3/g3_14h.jal" \
-      --picsim "$PICSIM" --compiler "$CC" > "$WORK/g3/offpos14h.log" 2>&1 ); then
-    echo "ok   G3 14H gate off: pa[0] = 101, pa[1] = 50 (not fat-specific)"
-  else
-    echo "FAIL: G3 14H gate-off measurement"; tail -8 "$WORK/g3/offpos14h.log" | sed 's/^/     /'
-    fails=$((fails + 1))
-  fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/g3/g3_arr.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/g3/posarr.log" 2>&1 ); then
-    echo "ok   G3 control 14H: a pointer-to-ARRAY slot still reads pa[0][100] = 101"
+    echo "ok   G3 control 14H: a pointer-to-ARRAY slot reads pa[0][100] = 101"
   else
     echo "FAIL: G3 pointer-to-array slot measurement"; tail -8 "$WORK/g3/posarr.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && env -u JALV2_FAT_POINTERS \
-      python3 sims/picsim_validate_engine.py "$WORK/g3/g3_arr.jal" \
-      --picsim "$PICSIM" --compiler "$CC" > "$WORK/g3/offposarr.log" 2>&1 ); then
-    echo "ok   G3 control 14H gate off: the pointer-to-ARRAY slot reads 101"
-  else
-    echo "FAIL: G3 pointer-to-array slot gate-off measurement"; tail -8 "$WORK/g3/offposarr.log" | sed 's/^/     /'
-    fails=$((fails + 1))
-  fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/g3/g3_arr_neg.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/g3/negarr.log" 2>&1 ); then
     echo "FAIL: G3 pointer-to-array control negative PASSED"
@@ -1096,7 +1062,7 @@ if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
   else
     echo "ok   G3 pointer-to-array control negative fails as it must"
   fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/g3/g3_14h_neg.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/g3/neg14h.log" 2>&1 ); then
     echo "FAIL: G3 14H negative control PASSED (the arm cannot fail)"
@@ -1104,37 +1070,20 @@ if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
   else
     echo "ok   G3 14H negative control fails as it must"
   fi
-  if ( cd "$REPO" && env -u JALV2_FAT_POINTERS \
-      python3 sims/picsim_validate_engine.py "$WORK/g3/g3_14h_neg.jal" \
-      --picsim "$PICSIM" --compiler "$CC" > "$WORK/g3/offneg14h.log" 2>&1 ); then
-    echo "FAIL: G3 14H gate-off negative control PASSED"
-    fails=$((fails + 1))
-  else
-    echo "ok   G3 14H gate-off negative control fails as it must"
-  fi
 else
   echo "skip picsim engine not available"
 fi
 if command -v gpsim >/dev/null 2>&1; then
-  if ( cd "$WORK/g3" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$WORK/g3" && \
       bash "$REPO/sims/jal_gpsim_validate.sh" --compiler "$CC" --quiet \
       -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
       "$WORK/g3/g3_14.jal" > pos14.log 2>&1 ); then
-    echo "ok   G3 classic 14 gate on: pa[0] (chunk 2) = 101, pa[1] = 50"
+    echo "ok   G3 classic 14: pa[0] (chunk 2) = 101, pa[1] = 50"
   else
-    echo "FAIL: G3 classic 14 gate-on measurement"; tail -8 "$WORK/g3/pos14.log" | sed 's/^/     /'
+    echo "FAIL: G3 classic 14 measurement"; tail -8 "$WORK/g3/pos14.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$WORK/g3" && env -u JALV2_FAT_POINTERS \
-      bash "$REPO/sims/jal_gpsim_validate.sh" --compiler "$CC" --quiet \
-      -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
-      "$WORK/g3/g3_14.jal" > offpos14.log 2>&1 ); then
-    echo "ok   G3 classic 14 gate off: pa[0] = 101, pa[1] = 50"
-  else
-    echo "FAIL: G3 classic 14 gate-off measurement"; tail -8 "$WORK/g3/offpos14.log" | sed 's/^/     /'
-    fails=$((fails + 1))
-  fi
-  if ( cd "$WORK/g3" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$WORK/g3" && \
       bash "$REPO/sims/jal_gpsim_validate.sh" --compiler "$CC" --quiet \
       -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
       "$WORK/g3/g3_14_neg.jal" > neg14.log 2>&1 ); then
@@ -1160,15 +1109,15 @@ sed 's/expect byte v_got 42/expect byte v_got 43/' "$S1_14H" \
 sed 's/expect byte v_got 42/expect byte v_got 43/' "$S1_14" \
     > "$WORK/s1/s1_14_neg.jal"
 if [ -x "$PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$S1_14H" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/s1/pos14h.log" 2>&1 ); then
-    echo "ok   G3 S1 14H gate on: a runtime element offset (chunk 2) reads 42"
+    echo "ok   G3 S1 14H: a runtime element offset (chunk 2) reads 42"
   else
     echo "FAIL: G3 S1 14H measurement"; tail -8 "$WORK/s1/pos14h.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$REPO" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$REPO" && \
       python3 sims/picsim_validate_engine.py "$WORK/s1/s1_14h_neg.jal" \
       --picsim "$PICSIM" --compiler "$CC" > "$WORK/s1/neg14h.log" 2>&1 ); then
     echo "FAIL: G3 S1 14H negative control PASSED"
@@ -1180,16 +1129,16 @@ else
   echo "skip picsim engine not available (G3 S1 14H)"
 fi
 if command -v gpsim >/dev/null 2>&1; then
-  if ( cd "$WORK/s1" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$WORK/s1" && \
       bash "$REPO/sims/jal_gpsim_validate.sh" --compiler "$CC" --quiet \
       -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
       "$S1_14" > pos14.log 2>&1 ); then
-    echo "ok   G3 S1 classic 14 gate on: a runtime element offset reads 42"
+    echo "ok   G3 S1 classic 14: a runtime element offset reads 42"
   else
     echo "FAIL: G3 S1 classic 14 measurement"; tail -8 "$WORK/s1/pos14.log" | sed 's/^/     /'
     fails=$((fails + 1))
   fi
-  if ( cd "$WORK/s1" && JALV2_FAT_POINTERS=1 \
+  if ( cd "$WORK/s1" && \
       bash "$REPO/sims/jal_gpsim_validate.sh" --compiler "$CC" --quiet \
       -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
       "$WORK/s1/s1_14_neg.jal" > neg14.log 2>&1 ); then
@@ -1200,7 +1149,7 @@ if command -v gpsim >/dev/null 2>&1; then
   fi
   # encoding: the bind adds the runtime index and never walks the target's
   # chunks; the deref carries the fat dispatch.
-  ( cd "$WORK/s1" && JALV2_FAT_POINTERS=1 "$CC" \
+  ( cd "$WORK/s1" && "$CC" \
       -s "$REPO/demo_lib;$REPO/third_party/jallib/lib;$REPO/sims/shared" \
       -no-codfile -asm s1_14.asm -hex s1_14.hex "$S1_14" > enc.log 2>&1 )
   s1_add=$(awk '/pa\[0\] is big\[i\]/ { f = 1 } /got = pa\[0\]/ { f = 0 } \

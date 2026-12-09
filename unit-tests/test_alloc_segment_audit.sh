@@ -48,7 +48,7 @@ rc_plain=$?
 ( cd "$WORK/audit" && JALV2_ALLOC_AUDIT=1 \
     "$CC" "${INC[@]}" 16f18857_picsim_pointer_array_200.jal >log 2>&1 )
 rc_audit=$?
-( cd "$WORK/fat" && JALV2_ALLOC_AUDIT=1 JALV2_FAT_POINTERS=1 \
+( cd "$WORK/fat" && JALV2_ALLOC_AUDIT=1 \
     JALV2_FAT_FORCE=1 \
     "$CC" "${INC[@]}" 16f18857_picsim_fat_pointer.jal >log 2>&1 )
 rc_fat=$?

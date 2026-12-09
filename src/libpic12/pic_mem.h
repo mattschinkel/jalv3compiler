@@ -78,7 +78,6 @@ typedef struct pic_mem_request_ {
   variable_sz_t           stride;     /* element bytes; 1 for scalars/bit   */
   boolean_t               chunkable;  /* array or bit array: may segment    */
   boolean_t               bit_array;  /* packed bits: always walkable       */
-  boolean_t               linear_only;/* escaped/pointer-bound: one run     */
   boolean_t               pointer_target; /* for the refusal record        */
   variable_base_t         virt;       /* group key (virtual base)           */
   const char             *name;       /* diagnostics                        */

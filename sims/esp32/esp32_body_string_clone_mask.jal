@@ -1,0 +1,74 @@
+-- ------------------------------------------------------
+-- Title: ESP32 QEMU body - the string-clone flavour mask at its widest
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The string-flavored clone is keyed by a per-member flavour mask; the
+--    mask is one `unsigned long` (64 bits) and a formal's bit is the index
+--    of its POINTER member in the procedure definition (member 0 is the
+--    return slot, so an all-open-array list reaches bit 2*N).  This witness
+--    drives the highest usable bit: 31 open byte-array formals, the string
+--    into the LAST one, so the clone mask is bit 62
+--    (_strp_wide_4000000000000000).  Only that formal is re-flavored; the
+--    same procedure is also called with an array in the last slot, which
+--    must keep the generic body in the same variant.
+--
+--    The classic targets reach this width too, since the 2026-11-26 fix
+--    for the 24+ formal placement collapse (a free-list underflow in
+--    pic_blist_remove, not shared-window exhaustion):
+--    sims/gpsim/18f4620_gpsim_openarray_31_formals.jal proves bit 62 at
+--    runtime on an 18F4620.  This flat-target witness is kept because its
+--    frames are not confined to a 256-byte shared window, so it also
+--    exercises the widest frame pair on the target with the most RAM.
+--
+-- @sim_validate begin
+-- duration_s: 20.0
+-- machine: esp32
+-- expect byte v_ok_append 1
+-- expect byte v_ok_array 1
+-- expect byte v_ok_again 1
+-- @sim_validate end
+-- ------------------------------------------------------
+
+include regression_esp32_device
+include regression_esp32
+
+pragma target string_heap_size 96
+pragma string index byte
+include strings_dynamic
+
+var string s
+var byte arr[8]
+var volatile byte ok_append = 0
+var volatile byte ok_array = 0
+var volatile byte ok_again = 0
+
+-- 31 open byte-array formals: the last formal's pointer is member 62, the
+-- top usable bit of the 64-bit clone mask (member 63 is member 32's count)
+procedure wide(byte in out a1[], byte in out a2[], byte in out a3[], byte in out a4[], byte in out a5[], byte in out a6[], byte in out a7[], byte in out a8[], byte in out a9[], byte in out a10[], byte in out a11[], byte in out a12[], byte in out a13[], byte in out a14[], byte in out a15[], byte in out a16[], byte in out a17[], byte in out a18[], byte in out a19[], byte in out a20[], byte in out a21[], byte in out a22[], byte in out a23[], byte in out a24[], byte in out a25[], byte in out a26[], byte in out a27[], byte in out a28[], byte in out a29[], byte in out a30[], byte in out a31[], byte in k, byte in v) is
+   a31[k] = v
+end procedure
+
+  arr[0] = 9
+  arr[2] = 7
+  s = "abc"
+  -- string into the 31st formal: the clone appends at COUNT (bit 62)
+  wide(arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, s, 3, "d")
+  if (COUNT(s) == 4) & (s[3] == "d") & (s[0] == "a") then
+     ok_append = 1
+  end if
+  -- array into the same 31st formal: the generic body stays in the variant
+  wide(arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, 1, "Z")
+  if (arr[1] == "Z") & (arr[0] == 9) & (arr[2] == 7) then
+     ok_array = 1
+  end if
+  -- the clone is reused, and the grown handle follows through the formal
+  wide(arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, arr, s, 4, "e")
+  if (COUNT(s) == 5) & (s[4] == "e") then
+     ok_again = 1
+  end if
+  forever loop
+    ok_again = ok_again
+  end loop

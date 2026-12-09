@@ -11,12 +11,8 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
-# GATE MODE (T3): these baselines are the ENGINE-OFF behavior; pin it
-# explicitly so an ambient JALV2_FAT_POINTERS (e.g. after the default flip)
-# cannot change them.  Mode-specific arms set their own value per command.
-JALV2_FAT_POINTERS=0
-export JALV2_FAT_POINTERS
-
+# The fat-pointer engine is on by default; the baseline is the engine-on
+# plan (the retired JALV2_FAT_POINTERS=0 rollback is not a gate mode).
 CC="bin/beta/jalv3-x86-64"
 UPDATE=0
 BACKEND=""
@@ -104,10 +100,10 @@ do
 done
 fi
 
-# the fat witness needs its gate env pinned
+# the fat witness is the unescaped shape; FAT_FORCE makes it fat
 log="$WORK/fat.plan"
 if ! ( cd "$ROOT" && JALV2_ACCESS_VERIFY=1 \
-    JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1 \
+    JALV2_FAT_FORCE=1 \
     "$CC" -s "$LIBS" -dump-plan "$log" -no-codfile -hex "$WORK/o.hex" \
     sims/picsim/16f18857_picsim_fat_pointer.jal >/dev/null 2>&1 ); then
     echo "PLAN GATE FAIL: compile sims/picsim/16f18857_picsim_fat_pointer.jal"

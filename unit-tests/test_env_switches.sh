@@ -1,18 +1,21 @@
 #!/bin/bash
 # Author: Matthew Schinkel, Copyright (c) 2026, all rights reserved.
 #
-# DX F1: strict JALV2_* switch parsing and the --features report.
+# DX F1: strict JALV2_* switch parsing, the --features report, and the
+# JALV2_FAT_POINTERS retirement.
 #
 #   1. the accepted on/off sets are case-insensitive and whitespace-tolerant
-#      (`FALSE` and ` 0 ` mean OFF, not the old "anything not 0 is ON");
+#      (`FALSE` and ` 0 ` mean OFF, not the old "anything not 0 is ON") --
+#      carried by JALV2_FAT_PTR3, a live switch;
 #   2. an invalid value is ONE stderr line with the stable code JALV2-SWITCH,
 #      the effective mode and the doc anchor, and the default is used;
-#   3. --features / -v report the effective modes and exit;
-#   4. codegen follows: a no-pragma fat witness has fat tables by DEFAULT
-#      (unset and an invalid value both mean on) and none when the switch is
-#      explicitly off (`FALSE`/` 0 `);
-#   5. an explicit off prints ONE JALV2-NOTICE (classic is deprecated), and
-#      the default prints none.
+#   3. --features / -v report the effective modes and exit; the fat engine is
+#      always on and the retired switch is not a mode;
+#   4. the retirement contract: an explicit `JALV2_FAT_POINTERS=0` is a
+#      compile ERROR (one JALV2-RETIRED line, no image), an explicit on value
+#      is ONE notice and compiles, and the default is silent;
+#   5. the pragma contract (off refused, on/3byte/2byte accepted) lives in
+#      test_fat_pointer_deref.sh.
 #
 # Usage: unit-tests/test_env_switches.sh [compiler]
 set -u
@@ -23,6 +26,7 @@ trap 'rm -rf "$WORK"' EXIT
 fails=0
 LIBS='demo_lib;third_party/jallib/lib;sims/shared'
 WITNESS="$REPO/sims/gpsim/16f887_gpsim_pointer_slot_chunked_elem.jal"
+WIT14H="$REPO/sims/picsim/16f18857_picsim_fat_pointer.jal"
 
 features() {  # features <log> [ENV=VAL ...]
   local log="$1"; shift
@@ -36,14 +40,14 @@ fail() {
   fails=$((fails + 1))
 }
 
-# --- 1. accepted sets -----------------------------------------------------
-for spec in "JALV2_FAT_POINTERS=FALSE:off" "JALV2_FAT_POINTERS= 0 :off" \
-            "JALV2_FAT_POINTERS=false:off" "JALV2_FAT_POINTERS=TRUE:on" \
-            "JALV2_FAT_POINTERS=1:on" "JALV2_FAT_POINTERS=on:on"; do
+# --- 1. accepted sets (JALV2_FAT_PTR3: the live 14H width switch) ---------
+for spec in "JALV2_FAT_PTR3=FALSE:2-byte" "JALV2_FAT_PTR3= 0 :2-byte" \
+            "JALV2_FAT_PTR3=false:2-byte" "JALV2_FAT_PTR3=TRUE:3-byte" \
+            "JALV2_FAT_PTR3=1:3-byte" "JALV2_FAT_PTR3=on:3-byte"; do
   envspec=${spec%:*}; want=${spec##*:}
   log="$WORK/f_${envspec//[^A-Za-z0-9]/_}.log"
   features "$log" "$envspec"
-  if grep -qE "fat pointers +: $want " "$log" \
+  if grep -qE "14H pointer width : $want " "$log" \
       && ! grep -q 'JALV2-SWITCH' "$log"; then
     echo "ok   accepted value: $envspec -> $want"
   else
@@ -51,34 +55,35 @@ for spec in "JALV2_FAT_POINTERS=FALSE:off" "JALV2_FAT_POINTERS= 0 :off" \
   fi
 done
 
-# --- the default (unset/empty) is ON since the 2026-11-11 flip -----------
+# --- 2. the default report ------------------------------------------------
 log="$WORK/default.log"
-( cd "$REPO" && env -u JALV2_FAT_POINTERS "$CC" --features ) > "$log" 2>&1
-if grep -qE 'fat pointers +: on ' "$log" && ! grep -q 'JALV2-SWITCH' "$log" \
-    && ! grep -q 'JALV2-NOTICE' "$log"; then
-  echo "ok   unset value: default on, no notice"
+( cd "$REPO" && env -u JALV2_FAT_POINTERS -u JALV2_FAT_PTR3 \
+    "$CC" --features ) > "$log" 2>&1
+if grep -q 'fat pointers      : on  (always; JALV2_FAT_POINTERS is retired)' \
+    "$log" \
+    && ! grep -q 'JALV2-SWITCH' "$log" && ! grep -q 'JALV2-RETIRED' "$log"; then
+  echo "ok   unset: fat pointers always on, no notice"
 else
-  fail "unset value: default on" "$log"
+  fail "unset feature report" "$log"
 fi
 
-# --- 2. the invalid-value contract ---------------------------------------
+# --- 3. the invalid-value contract (one JALV2-SWITCH line) ----------------
 log="$WORK/typo.log"
-features "$log" "JALV2_FAT_POINTERS=flase"
+features "$log" "JALV2_FAT_PTR3=flase"
 sw_ct=$(grep -c 'JALV2-SWITCH' "$log" || true)
 if [ "$sw_ct" -eq 1 ] \
-    && grep -q 'JALV2-SWITCH: JALV2_FAT_POINTERS' "$log" \
+    && grep -q 'JALV2-SWITCH: JALV2_FAT_PTR3' "$log" \
     && grep -q 'is not on/off' "$log" \
-    && grep -q 'using on' "$log" \
     && grep -q 'one-access-model.md#feature-switches' "$log" \
-    && grep -qE 'fat pointers +: on ' "$log"; then
+    && grep -qE '14H pointer width : 3-byte ' "$log"; then
   echo "ok   invalid value: one JALV2-SWITCH line and the default mode"
 else
   fail "invalid value contract (warnings=$sw_ct)" "$log"
 fi
-# the same typo through a compile (the engine is read many times): still one
+# the same typo through a compile (the switch is read many times): still one
 log="$WORK/typo_compile.log"
-( cd "$REPO" && JALV2_FAT_POINTERS=flase "$CC" -s "$LIBS" -no-codfile \
-    -asm "$WORK/typo.asm" -hex "$WORK/typo.hex" "$WITNESS" ) > "$log" 2>&1
+( cd "$REPO" && JALV2_FAT_PTR3=flase "$CC" -s "$LIBS" -no-codfile \
+    -asm "$WORK/typo.asm" -hex "$WORK/typo.hex" "$WIT14H" ) > "$log" 2>&1
 sw_ct=$(grep -c 'JALV2-SWITCH' "$log" || true)
 if [ "$sw_ct" -eq 1 ] && grep -q '^0 errors' "$log"; then
   echo "ok   invalid value: warned exactly once across a compile"
@@ -86,7 +91,7 @@ else
   fail "invalid value warning count across a compile (warnings=$sw_ct)" "$log"
 fi
 
-# --- 3. --features / -v exist --------------------------------------------
+# --- 4. --features / -v exist --------------------------------------------
 log="$WORK/alias.log"
 ( cd "$REPO" && "$CC" -v ) > "$log" 2>&1
 if grep -q 'JALV2 feature switches' "$log"; then
@@ -95,56 +100,62 @@ else
   fail "-v report" "$log"
 fi
 
-# --- 4. codegen follows the switch ---------------------------------------
-compile() {  # compile <env-spec or ''> <asm>
-  if [ -n "$1" ]; then
-    ( cd "$REPO" && env "$1" "$CC" -s "$LIBS" -no-codfile \
-        -asm "$2" -hex "$WORK/o.hex" "$WITNESS" ) >/dev/null 2>&1
+# --- 5. the retirement contract ------------------------------------------
+# =1: one notice, compile succeeds, fat tables present
+log="$WORK/retired_on.log"
+( cd "$REPO" && JALV2_FAT_POINTERS=1 "$CC" -s "$LIBS" -no-codfile \
+    -asm "$WORK/retired_on.asm" -hex "$WORK/retired_on.hex" "$WITNESS" ) \
+    > "$log" 2>&1
+ret_ct=$(grep -c 'JALV2-RETIRED' "$log" || true)
+if [ "$ret_ct" -eq 1 ] \
+    && grep -q 'JALV2_FAT_POINTERS is retired and ignored' "$log" \
+    && grep -q '^0 errors' "$log" \
+    && grep -qE '_pic_fat_desc_tbl|_pic_fat_desc_1' "$WORK/retired_on.asm"; then
+  echo "ok   =1: one JALV2-RETIRED notice and a normal fat compile"
+else
+  fail "retired on value (notices=$ret_ct)" "$log"
+fi
+
+# unset: silent, fat tables present
+log="$WORK/default_compile.log"
+( cd "$REPO" && env -u JALV2_FAT_POINTERS "$CC" -s "$LIBS" -no-codfile \
+    -asm "$WORK/default.asm" -hex "$WORK/default.hex" "$WITNESS" ) > "$log" 2>&1
+if ! grep -q 'JALV2-RETIRED\|JALV2-NOTICE' "$log" \
+    && grep -q '^0 errors' "$log" \
+    && grep -qE '_pic_fat_desc_tbl|_pic_fat_desc_1' "$WORK/default.asm"; then
+  echo "ok   unset: no notice, fat tables by default"
+else
+  fail "default compile notices" "$log"
+fi
+
+# =0 spellings: one error line each, compile fails, no image
+for spec in "JALV2_FAT_POINTERS=0" "JALV2_FAT_POINTERS=FALSE" \
+            "JALV2_FAT_POINTERS= 0 " "JALV2_FAT_POINTERS=off"; do
+  asm="$WORK/retired_off.asm"; hex="$WORK/retired_off.hex"
+  rm -f "$asm" "$hex"
+  log="$WORK/off_${spec//[^A-Za-z0-9]/_}.log"
+  if ( cd "$REPO" && env "$spec" "$CC" -s "$LIBS" -no-codfile \
+      -asm "$asm" -hex "$hex" "$WITNESS" ) > "$log" 2>&1; then
+    fail "retired off value was accepted: $spec" "$log"
+  elif ! grep -q 'JALV2-RETIRED: JALV2_FAT_POINTERS no longer selects the classic' \
+      "$log"; then
+    fail "retired off value has no diagnostic: $spec" "$log"
+  elif [ -f "$hex" ]; then
+    fail "retired off value installed an image: $spec"
   else
-    ( cd "$REPO" && env -u JALV2_FAT_POINTERS "$CC" -s "$LIBS" \
-        -no-codfile -asm "$2" -hex "$WORK/o.hex" "$WITNESS" ) >/dev/null 2>&1
-  fi
-}
-fat_symbols() {  # fat_symbols <asm> -> count
-  grep -cE 'pic_fat_seg_addr|_pic_fat_desc_tbl|_pic_fat_id' "$1" 2>/dev/null || true
-}
-for spec in "JALV2_FAT_POINTERS=FALSE" "JALV2_FAT_POINTERS= 0 "; do
-  asm="$WORK/off_${spec//[^A-Za-z0-9]/_}.asm"
-  compile "$spec" "$asm"
-  n=$(fat_symbols "$asm")
-  if [ "${n:-1}" -eq 0 ]; then
-    echo "ok   codegen: $spec has no fat tables"
-  else
-    fail "codegen: $spec still emitted fat tables ($n)" "$asm"
-  fi
-done
-for spec in "" "JALV2_FAT_POINTERS=TRUE" "JALV2_FAT_POINTERS=flase"; do
-  asm="$WORK/on_${spec:-default}.asm"
-  compile "$spec" "$asm"
-  n=$(fat_symbols "$asm")
-  if [ "${n:-0}" -ge 1 ]; then
-    echo "ok   codegen: ${spec:-<unset>} emits the fat tables"
-  else
-    fail "codegen: ${spec:-<unset>} has no fat tables" "$asm"
+    echo "ok   $spec: compile error, one retirement diagnostic, no image"
   fi
 done
 
-# --- 5. the classic-mode deprecation notice -------------------------------
-log="$WORK/notice.log"
-( cd "$REPO" && JALV2_FAT_POINTERS=0 "$CC" -s "$LIBS" -no-codfile \
-    -asm "$WORK/notice.asm" -hex "$WORK/notice.hex" "$WITNESS" ) > "$log" 2>&1
-notice_ct=$(grep -c 'JALV2-NOTICE' "$log" || true)
-if [ "$notice_ct" -eq 1 ] \
-    && grep -q 'JALV2_FAT_POINTERS=0 selects the classic' "$log" \
-    && grep -q 'deprecated' "$log" \
-    && grep -q '^0 errors' "$log"; then
-  echo "ok   explicit off: one deprecation notice, compile succeeds"
+# the old classic-mode deprecation notice is gone
+if grep -q 'JALV2-NOTICE' "$WORK/default_compile.log"; then
+  fail "the classic-mode JALV2-NOTICE is still printed"
 else
-  fail "classic deprecation notice (notices=$notice_ct)" "$log"
+  echo "ok   no classic-mode deprecation notice"
 fi
 
 if (( fails )); then
   echo "FAIL: $fails switch check(s)"
   exit 1
 fi
-echo "ok   JALV2 switch parsing"
+echo "ok   JALV2 switch parsing and the fat-switch retirement"

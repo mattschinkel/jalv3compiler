@@ -759,8 +759,50 @@ void pic_fsr0_load_addr(pfile_t *pf, variable_base_t base)
 }
 
 
+/* --- JALV2_RP_CALL_CLEAR: classic 14-bit RP state across calls ---------
+ *
+ * STATUS<RP1:RP0> has no callee-save story on the classic core: the databits
+ * analysis has to assume it is gone after a CALL, so every access after every
+ * call re-selects the bank.  With this switch on, every procedure exit clears
+ * RP, which makes the post-call state a property of the emitted code (not of
+ * an interprocedural analysis), and pic_daop.c treats CALL as returning
+ * CLR/CLR.  The clears are ordinary DATALO_CLR/DATAHI_CLR nodes, so
+ * pic_code_databits_optimize() removes the ones this path already has clear.
+ *
+ * They are emitted with the rest of the exit command (this hook runs inside
+ * pic_cmd_out, so the cmd tagging and the cmd-grouped dump/encode walk stay
+ * intact), and never for RETLW const tables.
+ *
+ * Only classic 14-bit is in scope: PIC18/14H use MOVLB/BSR (picbsrop.c), and
+ * 12-bit has no RP bits.
+ */
+static void pic_instr_rp_exit_clear(pfile_t *pf)
+{
+  value_t    status;
+  pic_code_t code;
+
+  status = pfile_value_find(pf, PFILE_LOG_NONE, "_status");
+  if (!status) {
+    return;
+  }
+  code = pic_instr_alloc(pf, LABEL_NONE, PIC_OPCODE_DATALO_CLR);
+  if (code) {
+    pic_code_value_set(code, status);
+  }
+  code = pic_instr_alloc(pf, LABEL_NONE, PIC_OPCODE_DATAHI_CLR);
+  if (code) {
+    pic_code_value_set(code, status);
+  }
+  value_release(status);
+}
+
 pic_code_t pic_instr_append(pfile_t *pf, pic_opcode_t op)
 {
+  if ((PIC_OPCODE_RETURN == op)
+      && pic_is_14bit(pf)
+      && pic_env_on_default("JALV2_RP_CALL_CLEAR", BOOLEAN_TRUE)) {
+    pic_instr_rp_exit_clear(pf);
+  }
   /* this might be a hack, but the 12 bit cores do not have
    * a simple return instruction; instead `retlw 0' is used */
   return (pic_is_12bit(pf) && (PIC_OPCODE_RETURN == op))

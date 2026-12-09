@@ -7,8 +7,8 @@
 --    A 200-byte array does not fit one bank window on this core, so the
 --    placement splits it (0x23-0x6E, 0xA0-0xEF, 0x120-0x16F).  Bound to a
 --    pointer, that used to be impossible: the pointer-target contiguity rule
---    refused the program.  With fat pointers forced
---    (JALV2_FAT_POINTERS=1 JALV2_FAT_FORCE=1) the bind stores the object id
+--    refused the program.  With the test-only force hook
+--    (JALV2_FAT_FORCE=1) the bind stores the object id
 --    in the tag and the deref walks the object's chunks at run time, so
 --    const and dynamic subscripts both reach the right byte.  The clock
 --    pragma is REQUIRED: without it the picsim engine does not execute the

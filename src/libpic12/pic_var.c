@@ -629,10 +629,9 @@ void pic_var_pointer_bind_ir_set(const cmd_t cmd_head)
   pic_var.bind_cmd_head = cmd_head;
 }
 
-void pic_var_pointer_bind_record(variable_t pvar, variable_t tvar)
+void pic_var_pointer_bind_mark_bound(variable_t pvar)
 {
-  if (!pvar || !tvar
-      || (VARIABLE_NONE == pvar) || (VARIABLE_NONE == tvar)) {
+  if (!pvar || (VARIABLE_NONE == pvar)) {
     return;
   }
   variable_flag_set(pvar, VARIABLE_FLAG_PTR_BOUND);
@@ -651,79 +650,6 @@ void pic_var_pointer_bind_escape(variable_t pvar)
   }
   variable_flag_set(pvar, VARIABLE_FLAG_PTR_ESCAPED);
   pic_access_generation_bump();
-}
-
-/* does any ESCAPED pointer bind this target? (drives the holed
- * placement refusal; unescaped binds walk instead) */
-static boolean_t pic_var_pointer_bind_escaped_target(variable_t tvar)
-{
-  cmd_t cmd;
-
-  for (cmd = pic_var.bind_cmd_head; cmd; cmd = cmd_link_get(cmd)) {
-    variable_t pvar;
-
-    if (OPERATOR_POINTER_ASSIGN != cmd_optype_get(cmd)) {
-      continue;
-    }
-    if (value_variable_get(cmd_opval1_get(cmd)) != tvar) {
-      continue;
-    }
-    pvar = value_variable_get(cmd_opdst_get(cmd));
-    if (variable_flag_test(pvar, VARIABLE_FLAG_PTR_ESCAPED)) {
-      return BOOLEAN_TRUE;
-    }
-  }
-  return BOOLEAN_FALSE;
-}
-
-/* post-scan check: an ESCAPED pointer bound to a map-carrying value
- * (a chunked array, or an open-array formal over a chunked actual)
- * does flat linear arithmetic over the holes -- refuse once, cleanly */
-void pic_var_pointer_bind_check_escaped(pfile_t *pf)
-{
-  cmd_t cmd;
-
-  /* F2b/F3a: with fat pointers on, an escaped bind to a chunked target is
-   * the shape the tag exists for -- the deref dispatches on the id instead
-   * of walking a compile-time map, so it is not a refusal (F3 removes the
-   * knob and keeps the dispatch). */
-  if (pic_fat_pointers_enabled(pf)) {
-    return;
-  }
-
-  for (cmd = pic_var.bind_cmd_head; cmd; cmd = cmd_link_get(cmd)) {
-    variable_t pvar;
-    variable_t tvar;
-    cmd_t      prev;
-
-    if (OPERATOR_POINTER_ASSIGN != cmd_optype_get(cmd)) {
-      continue;
-    }
-    pvar = value_variable_get(cmd_opdst_get(cmd));
-    tvar = value_variable_get(cmd_opval1_get(cmd));
-    /* the old registry deduped (pvar, tvar): refuse once per pair */
-    for (prev = pic_var.bind_cmd_head; prev != cmd;
-         prev = cmd_link_get(prev)) {
-      if ((OPERATOR_POINTER_ASSIGN == cmd_optype_get(prev))
-          && (value_variable_get(cmd_opdst_get(prev)) == pvar)
-          && (value_variable_get(cmd_opval1_get(prev)) == tvar)) {
-        break;
-      }
-    }
-    if (prev != cmd) {
-      continue;
-    }
-    if (variable_flag_test(pvar, VARIABLE_FLAG_PTR_ESCAPED)
-        && pic_variable_chunk_map_find(tvar)) {
-      pfile_log(pf, PFILE_LOG_ERR,
-          "'%s' is bound to a banked (chunked) target and escapes this "
-          "program's dereferences (stored, passed, compared, or "
-          "re-bound): pointer arithmetic is linear and cannot walk the "
-          "holes. Dereference it only through subscripts, keep the "
-          "array within one bank, or use the large_array library.",
-          variable_name_get(pvar) ? variable_name_get(pvar) : "?");
-    }
-  }
 }
 
 /* TRUE when this pointer variable has an ESCAPED bind (the fat-pointer
@@ -1066,7 +992,7 @@ void pic_fat_desc_prepare(pfile_t *pf)
   variable_ct_t ii;
   char          name[48];
 
-  if (pic_fat_desc_ready || !pic_fat_pointers_enabled(pf)) {
+  if (pic_fat_desc_ready) {
     return;
   }
   ct = pic_fat_object_ct();
@@ -2015,7 +1941,7 @@ void pic_var_chunk_prepare_emit(pfile_t *pf)
   /* F2b/F3a: a fat-bound target owns an id and must not use a compile-time
    * walk, so register it (and mark the bind escaped) before any body is
    * emitted -- ids have to be stable across every emission pass. */
-  if (pic_fat_pointers_enabled(pf)) {
+  {
     cmd_t bcmd;
 
     for (bcmd = pic_var.bind_cmd_head; bcmd; bcmd = cmd_link_get(bcmd)) {
@@ -2032,8 +1958,8 @@ void pic_var_chunk_prepare_emit(pfile_t *pf)
         continue;
       }
       /* F3: an ESCAPED bind is the case fat pointers exist for -- the deref
-       * no longer knows the object, so the value carries the id.  The phase
-       * gate still forces the unescaped case (the F2 witnesses need it). */
+       * no longer knows the object, so the value carries the id.  The
+       * test-only FORCE hook still covers the unescaped F2 witnesses. */
       if (variable_flag_test(bpvar, VARIABLE_FLAG_PTR_ESCAPED)
           || pic_fat_force_enabled(pf)) {
         unsigned id;
@@ -2719,21 +2645,24 @@ static void pic_blist_remove(pfile_t *pf, pic_bank_info_t **pblist,
   if (ptr && (lo <= ptr->hi) && (hi >= ptr->lo)) {
     /* lo <= ptr->hi
        ptr->lo <= hi <= ptr->hi */
-    if (lo <= ptr->lo) {
-      ptr->lo = hi + 1;
-    }
-    if (hi >= ptr->hi) {
-      ptr->hi = lo - 1;
-    }
-    /* if (ptr->hi < ptr->lo), this bit is gone */
-    if (ptr->hi < ptr->lo) {
+    if ((lo <= ptr->lo) && (hi >= ptr->hi)) {
+      /* The range covers the whole node: unlink it.  Deriving the new
+       * bounds first (ptr->lo = hi + 1, ptr->hi = lo - 1) underflowed
+       * when lo == 0, leaving hi at SIZE_MAX and the empty-node test
+       * `ptr->hi < ptr->lo` false: a phantom free node spanning all of
+       * address space, which the allocator then handed out repeatedly
+       * (every global collapsing onto the first base). */
       if (pv) {
         pv->link = ptr->link;
       } else {
         blist = ptr->link;
       }
       FREE(ptr);
-    } else if ((ptr->lo < lo) && (hi < ptr->hi)) {
+    } else if (lo <= ptr->lo) {
+      ptr->lo = hi + 1;
+    } else if (hi >= ptr->hi) {
+      ptr->hi = lo - 1;
+    } else {
       /* split this into:
            {ptr->lo, lo - 1}
            {hi + 1, ptr->hi} */
@@ -4417,14 +4346,14 @@ static boolean_t pic_group_place(pfile_t *pf, const pic_mem_request_t *req)
             /* Layer 2: a holed run places for chunk-walking bit arrays
              * AND for linear arrays (runtime subscripts walk the chunk
              * map; const subscripts resolve at compile time). The one
-             * unsound case is a POINTER-BOUND variable: pointer
-             * arithmetic is linear (*p + i) and cannot walk, so keep
-             * the trial-safe refusal for those (the driver reports the
-             * error on the final install). */
+             * unsound case left is an INDIRECT/open-array call: the
+             * callee's formal cannot bake one call site's chunk map (an
+             * escaped POINTER bind is fat -- the value carries the object
+             * id -- so it is not refused here).  The driver reports the
+             * error on the final install. */
             if ((1 == passno)
               && !req->bit_array
-              && !pic_fat_pointers_enabled(pf)
-              && req->linear_only
+              && pic_var_escapes_to_call(data[*req->placed])
               && (chunk_ct > 1)) {
               variable_ct_t ci;
               boolean_t holed;
@@ -4633,8 +4562,6 @@ void pic_mem_request_group(pfile_t *pf, struct variable_ **members,
     : BOOLEAN_FALSE;
   req->chunkable  = (variable_is_array(head) || req->bit_array)
     ? BOOLEAN_TRUE : BOOLEAN_FALSE;
-  req->linear_only = (pic_var_pointer_bind_escaped_target(head)
-      || pic_var_escapes_to_call(head)) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
   req->pointer_target = pic_var_pointer_target_test(head);
   req->members    = members;
   req->member_ct  = jj;

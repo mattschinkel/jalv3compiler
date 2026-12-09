@@ -1,0 +1,107 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC16F887 gpsim — re-entrant call must not corrupt the interrupted
+--    frame (multi-byte frame push)
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    A procedure that is called from both the main line and an ISR is made
+--    re-entrant: the compiler keeps one static frame and, on re-entry, pushes
+--    the interrupted invocation's frame to the software stack, then pops it
+--    back on return.
+--
+--    The push has to move `_pic_stkptr` down by the frame size.  The 1-byte
+--    case is emitted as `DECF stkptr,f`, but every other size is emitted as
+--    `SUBLW frame_sz; MOVWF stkptr`, which computes `frame_sz - stkptr`
+--    instead of `stkptr - frame_sz`.  With stkptr at the top of RAM the first
+--    push therefore lands the pointer past the end of RAM, the pop restores
+--    from an unmapped address, and the interrupted frame comes back zeroed.
+--
+--    `_f` has a 3-byte frame (parameter, local, return slot) and toggles RB0
+--    from inside its own body, so the INT edge fires while the frame is live
+--    and the re-entry is guaranteed rather than statistical.
+--
+--    The pre-fix run is expected to fail (the point of the witness).
+--
+-- @gpsim_validate begin
+-- steps: 400000
+-- frequency_hz: auto
+-- expect byte v__check_step 1
+-- expect byte v__bad_cnt 0
+-- expect byte v__isr_cnt 3
+-- expect word_le v__pic_stkptr 368
+-- expect byte v__gpsim_regression_flags 0
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte _isr_cnt = 0
+var volatile byte _bad_cnt = 0
+var byte _res = 0
+var bit _edge = false
+
+--------------------------------------------------------------------------------
+-- 3-byte frame: x, k, return slot.  The RB0 edge lands inside the frame.
+--------------------------------------------------------------------------------
+function _f(byte in x) return byte is
+   var byte k
+
+   k = 5
+   if _edge then
+      pin_B0 = high
+      pin_B0 = low
+   end if
+   return x + k
+end function
+
+--------------------------------------------------------------------------------
+procedure _int_isr() is
+   pragma interrupt
+   var byte r
+
+   if !INTCON_INTF then
+      return
+   end if
+   INTCON_INTF = off
+   _isr_cnt = _isr_cnt + 1
+   _edge = false                 -- do not re-trigger from inside the ISR
+   r = _f(0)
+   INTCON_INTF = off             -- ignore the edge the ISR's own call may make
+end procedure
+
+--------------------------------------------------------------------------------
+procedure _run() is
+   var byte i
+
+   regression_begin_run()
+
+   pin_B0_direction = output
+
+   OPTION_REG_INTEDG = true      -- rising edge on RB0/INT
+   INTCON_INTE = on
+   INTCON_INTF = off
+   INTCON_GIE = on
+
+   for 3 using i loop
+      INTCON_INTF = off
+      _edge = true               -- arm the RB0 edge for this call
+      _res = _f(10)              -- expect 15
+      if _res != 15 then
+         _bad_cnt = _bad_cnt + 1
+      end if
+   end loop
+   _edge = false
+
+   INTCON_GIE = off
+   INTCON_INTE = off
+
+   if _isr_cnt != 3 then
+      _bad_cnt = _bad_cnt + 100  -- the ISR never re-entered: witness is vacuous
+   end if
+   regression_checkpoint()
+end procedure
+
+_run()
+regression_pass_led_if_clean()

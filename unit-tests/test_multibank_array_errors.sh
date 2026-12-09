@@ -4,18 +4,15 @@
 # The 16f18857 false-refusal fix (docs/fixes/2026/fix_16f18857_multibank_elem_sz.md)
 # must NOT turn the allocator into accept-everything: a program whose
 # array genuinely does not fit still gets the clean, variable-naming
-# error, and a pointer-bound array still gets the holed-run refusal.
+# error.  An ESCAPED pointer-bound array is not refused any more: the fat
+# engine carries the object id, so those arms are acceptance pins.
+#
+# The fat-pointer engine is on by default; these pins run in it.
 #
 # Usage: unit-tests/test_multibank_array_errors.sh [compiler]
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 CC=${1:-$REPO/bin/beta/jalv3-x86-64}
-
-# GATE MODE (T3): these baselines are the ENGINE-OFF behavior; pin it
-# explicitly so an ambient JALV2_FAT_POINTERS (e.g. after the default flip)
-# cannot change them.  Mode-specific arms set their own value per command.
-JALV2_FAT_POINTERS=0
-export JALV2_FAT_POINTERS
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -107,14 +104,15 @@ touch()
 forever loop
 end loop
 EOF2
-check "escaped pointer-bound bank-spanning array refused" \
-  "$WORK/ptr_esc.jal" "is bound to a pointer"
+check_clean "escaped pointer-bound bank-spanning array walks" \
+  "$WORK/ptr_esc.jal"
 
 # --- WORD twin: the shape that produced the 2026-10-15 "Attempt to assign
-# to a lookup table" follow-up.  It must reach the pointer refusal, not
-# pic_assign_to_ptr's lookup error -- the report was the never-written-array
-# MUST-COMPILE acceptance shapes (16f18857, the non-monotonic false-refusal
-# witnesses from docs/fixes/2026/fix_16f18857_multibank_elem_sz.md -- word[400] and
+# to a lookup table" follow-up.  It must compile clean, not fail with
+# pic_assign_to_ptr's stale lookup error -- the report was the
+# never-written-array MUST-COMPILE acceptance shapes (16f18857, the
+# non-monotonic false-refusal witnesses from
+# docs/fixes/2026/fix_16f18857_multibank_elem_sz.md -- word[400] and
 # byte[720] compile; the compile-only 16f18857 file was dropped from the
 # old tests/ tree in the 2026-10-29 restructure, so pin them here):
 cat > "$WORK/mb_word.jal" << 'EOF4'
@@ -174,9 +172,9 @@ EOF
 check_clean "unescaped pointer-bound WORD array walks" \
   "$WORK/ptr_word.jal"
 
-# escaped WORD twin keeps the original regression intent: reach the
-# pointer refusal, never the stale "Attempt to assign to a lookup
-# table" misdiagnosis
+# escaped WORD twin keeps the original regression intent: the fat bind
+# must not land on the stale "Attempt to assign to a lookup table"
+# misdiagnosis, and the walk must compile
 cat > "$WORK/ptr_word_esc.jal" << 'EOF3'
 include 16f1825
 pragma target clock 20_000_000
@@ -196,8 +194,8 @@ touch()
 forever loop
 end loop
 EOF3
-check "escaped pointer-bound WORD array refused via pointer path" \
-  "$WORK/ptr_word_esc.jal" "is bound to a pointer"
+check_clean "escaped pointer-bound WORD array walks" \
+  "$WORK/ptr_word_esc.jal"
 
 # --- alias-group element straddle (fix_frame_chunk_member_maps): two
 # --- frame-reused locals share one virtual slot; the chunked layout is
