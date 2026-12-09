@@ -10,6 +10,8 @@
  **
  ************************************************************/
 #include <errno.h>
+#include <limits.h>
+#include <string.h>
 #include "../libutils/mem.h"
 #include "../libpic12/pic_inst.h"
 #include "../libcore/cmd_asm.h"
@@ -400,10 +402,666 @@ void jal_parse_asm_data(pfile_t *pf, jal_parse_asm_t type)
   }
 }
 
+/* ---- 32-bit inline assembly -------------------------------------------
+ *
+ * PIC32 and ESP32 have no classic file-register/opcode vocabulary, so
+ * their `asm` statements are parsed by the back end's own table: the
+ * front end only splits the statement into register / constant /
+ * `offset(base)` operands and hands them to pic_backend_t::asm_parse.
+ * Resolving at parse time (rather than at code generation) means a bad
+ * mnemonic is an error even when the statement sits in code the
+ * optimizer later drops -- the silent-drop trap the classic path has.
+ * The resolved command is opaque to libcore; the optimizer never sees
+ * inside a raw block.
+ */
+static void jal_asm_local(pfile_t *pf)
+{
+  do {
+    const char *ptr;
+
+    ptr = pf_token_get(pf, PF_TOKEN_NEXT);
+    if (jal_token_is_identifier(pf)) {
+      label_release(pfile_label_alloc(pf, ptr));
+      pf_token_get(pf, PF_TOKEN_NEXT);
+    }
+  } while (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, ","));
+}
+
+/* consume the rest of the asm statement so one bad line cannot cascade
+ * into a stream of unrelated syntax errors */
+static void jal_asm_skip_statement(pfile_t *pf, const pfile_pos_t *start)
+{
+  pfile_pos_t pos;
+
+  for (;;) {
+    pf_token_start_get(pf, &pos);
+    if (pf_token_is_eof(pf) || (pos.line != start->line)) {
+      return;
+    }
+    pf_token_get(pf, PF_TOKEN_NEXT);
+  }
+}
+
+/* TRUE when the statement's tokens are consumed: EOF or a token that
+ * starts a later line */
+static boolean_t jal_asm_statement_done(pfile_t *pf,
+    const pfile_pos_t *start)
+{
+  pfile_pos_t pos;
+
+  if (pf_token_is_eof(pf)) {
+    return BOOLEAN_TRUE;
+  }
+  pf_token_start_get(pf, &pos);
+  return (pos.line != start->line) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+}
+
+/* a register operand: '$' name, or a bare name the back end recognizes.
+ * The name is COPIED: the lexer's token buffer is overwritten by the
+ * next pf_token_get(). */
+#define JAL_ASM_REG_SZ 32
+
+static boolean_t jal_asm_reg_parse(pfile_t *pf,
+    const pic_backend_t *be, char *name)
+{
+  boolean_t   rc;
+  const char *ptr;
+
+  rc = BOOLEAN_FALSE;
+  ptr = pf_token_get(pf, PF_TOKEN_CURRENT);
+  if (0 == strcmp("$", ptr)) {
+    ptr = pf_token_get(pf, PF_TOKEN_NEXT);
+    if (ISDIGIT(*ptr) || jal_token_is_identifier(pf)) {
+      if (strlen(ptr) >= JAL_ASM_REG_SZ) {
+        pfile_log(pf, PFILE_LOG_ERR, "asm register name too long");
+        return BOOLEAN_FALSE;
+      }
+      strcpy(name, ptr);
+      pf_token_get(pf, PF_TOKEN_NEXT);
+      rc = BOOLEAN_TRUE;
+    } else {
+      pfile_log(pf, PFILE_LOG_ERR, "register expected after '$'");
+    }
+  } else if (jal_token_is_identifier(pf) && be->asm_reg_get) {
+    unsigned reg_no;
+
+    if (be->asm_reg_get(ptr, &reg_no)) {
+      if (strlen(ptr) >= JAL_ASM_REG_SZ) {
+        pfile_log(pf, PFILE_LOG_ERR, "asm register name too long");
+        return BOOLEAN_FALSE;
+      }
+      strcpy(name, ptr);
+      (void) reg_no;
+      pf_token_get(pf, PF_TOKEN_NEXT);
+      rc = BOOLEAN_TRUE;
+    }
+  }
+  return rc;
+}
+
+/* one operand: register, label, constant, `expr ( register )`, or the
+ * address of an lvalue (a variable, an array element, WHEREIS(...)).
+ * On success a LABEL operand's label is returned locked in *lbl_out and
+ * a VAR operand's value in *val_out (the caller owns both). */
+static boolean_t jal_asm_operand_parse(pfile_t *pf,
+    const pic_backend_t *be, cmd_asm_arg_in_t *arg,
+    char *reg_buf, char *base_buf, label_t *lbl_out, value_t *val_out)
+{
+  arg->kind  = CMD_ASM_ARG_IMM;
+  arg->reg   = 0;
+  arg->base  = 0;
+  arg->imm   = 0;
+  arg->value = VALUE_NONE;
+  *lbl_out   = LABEL_NONE;
+  *val_out   = VALUE_NONE;
+  if (jal_asm_reg_parse(pf, be, reg_buf)) {
+    arg->kind = CMD_ASM_ARG_REG;
+    arg->reg  = reg_buf;
+    return BOOLEAN_TRUE;
+  }
+  /* a declared code label (LOCAL ...) is a branch target, not a value */
+  if (jal_token_is_identifier(pf)) {
+    const char *ptr;
+    label_t     lbl;
+
+    ptr = pf_token_get(pf, PF_TOKEN_CURRENT);
+    lbl = pfile_label_find(pf, PFILE_LOG_NONE, ptr);
+    if (lbl) {
+      if (strlen(ptr) >= JAL_ASM_REG_SZ) {
+        pfile_log(pf, PFILE_LOG_ERR, "asm label name too long");
+        label_release(lbl);
+        return BOOLEAN_FALSE;
+      }
+      strcpy(reg_buf, ptr);
+      pf_token_get(pf, PF_TOKEN_NEXT);
+      arg->kind = CMD_ASM_ARG_LABEL;
+      arg->reg  = reg_buf;
+      arg->imm  = 0;
+      *lbl_out  = lbl;
+      if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "+")
+          || pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "-")) {
+        boolean_t neg;
+        value_t   off;
+
+        neg = pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "-");
+        pf_token_get(pf, PF_TOKEN_NEXT);
+        off = jal_parse_expr(pf);
+        if (!off) {
+          label_release(lbl);
+          *lbl_out = LABEL_NONE;
+          return BOOLEAN_FALSE;
+        }
+        if (!value_is_const(off)) {
+          pfile_log(pf, PFILE_LOG_ERR, PFILE_MSG_CONSTANT_EXPECTED);
+          value_release(off);
+          label_release(lbl);
+          *lbl_out = LABEL_NONE;
+          return BOOLEAN_FALSE;
+        }
+        arg->imm = (unsigned long) (neg
+            ? -(long) value_const_get(off)
+            : (long) value_const_get(off));
+        value_release(off);
+      }
+      return BOOLEAN_TRUE;
+    }
+  }
+  {
+    value_t val;
+
+    val = jal_parse_expr(pf);
+    if (!val) {
+      return BOOLEAN_FALSE;
+    }
+    if (!value_is_const(val)) {
+      /* address of a JAL object: the 32-bit analogue of the classic
+       * "variable as file register" operand.  A bit is allowed through
+       * for the bit pseudo-ops (bsf/bcf/btst); the back end rejects it
+       * everywhere else. */
+      if (value_is_temp(val)) {
+        pfile_log(pf, PFILE_LOG_ERR,
+            "asm operand is not an addressable object");
+        value_release(val);
+        return BOOLEAN_FALSE;
+      }
+      arg->kind  = CMD_ASM_ARG_VAR;
+      arg->value = val;
+      *val_out   = val;      /* ownership moves to the caller */
+      return BOOLEAN_TRUE;
+    }
+    arg->imm = value_const_get(val);
+    value_release(val);
+  }
+  if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "(")) {
+    pf_token_get(pf, PF_TOKEN_NEXT);
+    if (!jal_asm_reg_parse(pf, be, base_buf)) {
+      pfile_log(pf, PFILE_LOG_ERR, "base register expected");
+      return BOOLEAN_FALSE;
+    }
+    if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, ")")) {
+      pf_token_get(pf, PF_TOKEN_NEXT);
+    }
+    arg->kind = CMD_ASM_ARG_MEM;
+    arg->base = base_buf;
+  }
+  return BOOLEAN_TRUE;
+}
+
+/* build the listing text: "mnemonic arg, arg" in a canonical spelling */
+static char *jal_asm_text_build(const char *mnemonic, size_t arg_ct,
+    const cmd_asm_arg_in_t *args)
+{
+  char   buf[512];
+  size_t len;
+  size_t ii;
+
+  len = 0;
+  buf[0] = 0;
+  len += (size_t) sprintf(buf + len, "%s", mnemonic);
+  for (ii = 0; ii < arg_ct; ii++) {
+    const char *sep = (ii) ? ", " : " ";
+
+    len += (size_t) sprintf(buf + len, "%s", sep);
+    switch (args[ii].kind) {
+      case CMD_ASM_ARG_REG:
+        len += (size_t) sprintf(buf + len, "%s", args[ii].reg);
+        break;
+      case CMD_ASM_ARG_MEM:
+        len += (size_t) sprintf(buf + len, "0x%lx(%s)", args[ii].imm,
+            args[ii].base);
+        break;
+      case CMD_ASM_ARG_VAR: {
+        variable_t v;
+        const char *name;
+
+        v    = value_variable_get(args[ii].value);
+        name = (v) ? variable_name_get(v) : "?";
+        len += (size_t) sprintf(buf + len,
+            value_is_bit(args[ii].value) ? "%s" : "&%s", name);
+        break;
+      }
+      case CMD_ASM_ARG_LABEL:
+        len += (size_t) sprintf(buf + len, "%s", args[ii].reg);
+        break;
+      default:
+        len += (size_t) sprintf(buf + len, "0x%lx", args[ii].imm);
+        break;
+    }
+  }
+  {
+    char  *text;
+    size_t sz;
+
+    sz   = strlen(buf) + 1;
+    text = MALLOC(sz);
+    if (text) {
+      memcpy(text, buf, sz);
+    }
+    return text;
+  }
+}
+
+static void jal_parse_asm_raw(pfile_t *pf, const pfile_pos_t *start)
+{
+  const pic_backend_t *be;
+  pfile_pos_t          here;
+  char                 mnemonic[64];
+  char                 reg_buf[CMD_ASM_RAW_ARG_MAX][JAL_ASM_REG_SZ];
+  char                 base_buf[CMD_ASM_RAW_ARG_MAX][JAL_ASM_REG_SZ];
+  cmd_asm_arg_in_t     args[CMD_ASM_RAW_ARG_MAX];
+  size_t               arg_ct;
+  cmd_asm_raw_t        raw;
+  value_t              var_val;
+  label_t              target_lbl;
+  boolean_t            ok;
+
+  /* In an ASSEMBLER block this function is called once per line with
+   * the block's start position, so the operand / end-of-statement test
+   * must use the CURRENT token's line, not the caller's. */
+  (void) start;
+  pf_token_start_get(pf, &here);
+
+  be = pic_backend_get(pf);
+  if (!be || !be->asm_parse || !be->asm_reg_get) {
+    pfile_log(pf, PFILE_LOG_ERR, "inline assembly is not supported on "
+        "this target");
+    jal_asm_skip_statement(pf, &here);
+    return;
+  }
+  /* A declared label may stand alone or prefix an instruction on the
+   * same line (`label: nop`), as in the classic assembler blocks. */
+  if (jal_token_is_identifier(pf)) {
+    const char *tok;
+    label_t     lbl;
+
+    tok = pf_token_get(pf, PF_TOKEN_CURRENT);
+    lbl = pfile_label_find(pf, PFILE_LOG_NONE, tok);
+    if (lbl) {
+      pfile_cmd_label_add(pf, lbl);
+      label_release(lbl);
+      if (pf_token_is(pf, PF_TOKEN_NEXT, PFILE_LOG_NONE, ":")) {
+        pf_token_get(pf, PF_TOKEN_NEXT);
+      }
+      if (jal_asm_statement_done(pf, &here)) {
+        return;
+      }
+    }
+  }
+  if (!jal_token_is_identifier(pf)) {
+    pfile_log(pf, PFILE_LOG_ERR, PFILE_MSG_SYNTAX_ERROR);
+    jal_asm_skip_statement(pf, &here);
+    return;
+  }
+  {
+    const char *tok;
+
+    tok = pf_token_get(pf, PF_TOKEN_CURRENT);
+    if (strlen(tok) >= sizeof(mnemonic)) {
+      pfile_log(pf, PFILE_LOG_ERR, "asm mnemonic too long");
+      jal_asm_skip_statement(pf, &here);
+      return;
+    }
+    strcpy(mnemonic, tok);
+  }
+  pf_token_get(pf, PF_TOKEN_NEXT);
+  if (0 == strcmp(mnemonic, "goto")) {
+    /* a declared label is a same-image jump; otherwise the expression
+     * is the one-way handoff address (constant or run-time) */
+    if (jal_token_is_identifier(pf)) {
+      label_t     lbl;
+      const char *tok;
+
+      tok = pf_token_get(pf, PF_TOKEN_CURRENT);
+      lbl = pfile_label_find(pf, PFILE_LOG_NONE, tok);
+      if (lbl) {
+        cmd_t cmd;
+
+        pf_token_get(pf, PF_TOKEN_NEXT);
+        if (!jal_asm_statement_done(pf, &here)) {
+          pfile_log(pf, PFILE_LOG_ERR, "unexpected token after asm goto");
+          jal_asm_skip_statement(pf, &here);
+          label_release(lbl);
+          return;
+        }
+        cmd = cmd_asm_alloc(0, VALUE_NONE, 0, 0, VALUE_NONE, lbl, 0, 0, 0);
+        if (cmd) {
+          cmd_asm_kind_set(cmd, CMD_ASM_KIND_GOTO);
+          pfile_cmd_add(pf, cmd);
+        }
+        label_release(lbl);
+        jal_asm_skip_statement(pf, &here);
+        return;
+      }
+    }
+    {
+      value_t val;
+
+      val = jal_parse_expr(pf);
+      if (!val) {
+        jal_asm_skip_statement(pf, &here);
+        return;
+      }
+      {
+        cmd_t cmd;
+
+        if (!jal_asm_statement_done(pf, &here)) {
+          pfile_log(pf, PFILE_LOG_ERR, "unexpected token after asm goto");
+          jal_asm_skip_statement(pf, &here);
+          value_release(val);
+          return;
+        }
+        cmd = cmd_asm_alloc(0, val, 0, 0, VALUE_NONE, LABEL_NONE, 0, 0, 0);
+        if (cmd) {
+          cmd_asm_kind_set(cmd, CMD_ASM_KIND_GOTO);
+          pfile_cmd_add(pf, cmd);
+        }
+        value_release(val);
+      }
+    }
+    jal_asm_skip_statement(pf, &here);
+    return;
+  }
+  memset(&raw, 0, sizeof(raw));
+  memset(args, 0, sizeof(args));
+  arg_ct     = 0;
+  ok         = BOOLEAN_TRUE;
+  var_val    = VALUE_NONE;
+  target_lbl = LABEL_NONE;
+  if (!pf_token_is_eof(pf)) {
+    pfile_pos_t pos;
+
+    pf_token_start_get(pf, &pos);
+    if (pos.line == here.line) {
+      for (;;) {
+        value_t arg_val;
+        label_t arg_lbl;
+
+        if (arg_ct >= CMD_ASM_RAW_ARG_MAX) {
+          pfile_log(pf, PFILE_LOG_ERR, "too many asm operands");
+          ok = BOOLEAN_FALSE;
+          break;
+        }
+        args[arg_ct].reg   = reg_buf[arg_ct];
+        args[arg_ct].base  = base_buf[arg_ct];
+        args[arg_ct].value = VALUE_NONE;
+        if (!jal_asm_operand_parse(pf, be, &args[arg_ct],
+            reg_buf[arg_ct], base_buf[arg_ct], &arg_lbl, &arg_val)) {
+          ok = BOOLEAN_FALSE;
+          break;
+        }
+        if (CMD_ASM_ARG_VAR == args[arg_ct].kind) {
+          if (VALUE_NONE != var_val) {
+            pfile_log(pf, PFILE_LOG_ERR,
+                "only one variable operand per asm statement");
+            value_release(arg_val);
+            ok = BOOLEAN_FALSE;
+            break;
+          }
+          var_val = arg_val;
+        } else if (CMD_ASM_ARG_LABEL == args[arg_ct].kind) {
+          if (LABEL_NONE != target_lbl) {
+            pfile_log(pf, PFILE_LOG_ERR,
+                "only one label operand per asm statement");
+            label_release(arg_lbl);
+            ok = BOOLEAN_FALSE;
+            break;
+          }
+          target_lbl = arg_lbl;
+        }
+        arg_ct++;
+        if (!pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, ",")) {
+          break;
+        }
+        pf_token_get(pf, PF_TOKEN_NEXT);
+      }
+    }
+  }
+  if (ok && !jal_asm_statement_done(pf, &here)) {
+    pfile_log(pf, PFILE_LOG_ERR, "unexpected token in asm statement");
+    ok = BOOLEAN_FALSE;
+  }
+  if (ok) {
+    if (!be->asm_parse(pf, mnemonic, arg_ct, args, &raw)) {
+      ok = BOOLEAN_FALSE;
+    }
+  }
+  if (ok) {
+    cmd_t cmd;
+    char *text;
+
+    text = jal_asm_text_build(mnemonic, arg_ct, args);
+    cmd  = cmd_asm_alloc(0, var_val, 0, 0, VALUE_NONE, target_lbl, 0,
+        text ? strlen(text) + 1 : 0, (uchar *) text);
+    if (cmd) {
+      cmd_asm_kind_set(cmd, CMD_ASM_KIND_RAW);
+      cmd_asm_raw_set(cmd, &raw);
+      pfile_cmd_add(pf, cmd);
+    } else {
+      FREE(text);
+    }
+  }
+  if (VALUE_NONE != var_val) {
+    value_release(var_val);
+  }
+  if (LABEL_NONE != target_lbl) {
+    label_release(target_lbl);
+  }
+  jal_asm_skip_statement(pf, &here);
+}
+
+/* ---- PIC32 inline data (db / dw) -------------------------------------
+ *
+ * The classic directives insert bytes/words into the program-memory
+ * stream.  PIC32 code is 4-byte aligned, so `db` pads its run to a
+ * boundary and `dw` writes little-endian 32-bit words.  `ds` is the
+ * 14-bit-core packing directive and is refused.
+ */
+static boolean_t jal_asm_data_byte(pfile_t *pf, uchar **data, size_t *used,
+    size_t *alloc, unsigned value)
+{
+  if (*used == *alloc) {
+    size_t ncap;
+    uchar *nd;
+
+    ncap = *alloc ? (*alloc * 2) : 64;
+    nd   = REALLOC(*data, ncap);
+    if (!nd) {
+      pfile_log_syserr(pf, ENOMEM);
+      return BOOLEAN_FALSE;
+    }
+    *data  = nd;
+    *alloc = ncap;
+  }
+  (*data)[(*used)++] = (uchar) (value & 0xffU);
+  return BOOLEAN_TRUE;
+}
+
+static void jal_parse_asm_data32(pfile_t *pf, boolean_t is_dw)
+{
+  uchar      *data;
+  size_t      used;
+  size_t      alloc;
+  pfile_pos_t here;
+  boolean_t   ok;
+
+  data  = 0;
+  used  = 0;
+  alloc = 0;
+  ok    = BOOLEAN_TRUE;
+  pf_token_start_get(pf, &here);
+  for (;;) {
+    pfile_pos_t pos;
+
+    pf_token_get(pf, PF_TOKEN_NEXT);   /* 'db'/'dw' or the previous ',' */
+    pf_token_start_get(pf, &pos);
+    if (pf_token_is_eof(pf) || (pos.line != here.line)) {
+      break;
+    }
+    if ('"' == *pf_token_get(pf, PF_TOKEN_CURRENT)) {
+      const char *str;
+      size_t      sz;
+
+      if (is_dw) {
+        pfile_log(pf, PFILE_LOG_ERR, "dw takes numeric constants only");
+        ok = BOOLEAN_FALSE;
+        break;
+      }
+      str = pf_token_get(pf, PF_TOKEN_CURRENT) + 1;
+      sz  = pf_token_sz_get(pf) - 1;
+      if (sz && ('"' == str[sz-1])) {
+        sz--;
+      }
+      while (sz) {
+        if (!jal_asm_data_byte(pf, &data, &used, &alloc, (unsigned char) *str)) {
+          ok = BOOLEAN_FALSE;
+          break;
+        }
+        str++;
+        sz--;
+      }
+      pf_token_get(pf, PF_TOKEN_NEXT);
+    } else {
+      value_t       val;
+      long          sv;
+      unsigned long n;
+
+      val = jal_parse_expr(pf);
+      if (!val) {
+        ok = BOOLEAN_FALSE;
+        break;
+      }
+      if (!value_is_const(val)) {
+        pfile_log(pf, PFILE_LOG_ERR, PFILE_MSG_CONSTANT_EXPECTED);
+        value_release(val);
+        ok = BOOLEAN_FALSE;
+        break;
+      }
+      sv = (long) value_const_get(val);
+      value_release(val);
+      if (is_dw) {
+#if LONG_MAX > 2147483647L
+        if ((sv < -2147483648L) || (sv > 4294967295L)) {
+          pfile_log(pf, PFILE_LOG_ERR,
+              "dw value %ld does not fit in 32 bits", sv);
+          ok = BOOLEAN_FALSE;
+          break;
+        }
+#endif
+        n = (unsigned long) sv & 0xFFFFFFFFUL;
+        if (!jal_asm_data_byte(pf, &data, &used, &alloc, (unsigned) (n & 0xFFUL))
+            || !jal_asm_data_byte(pf, &data, &used, &alloc,
+              (unsigned) ((n >> 8) & 0xFFUL))
+            || !jal_asm_data_byte(pf, &data, &used, &alloc,
+              (unsigned) ((n >> 16) & 0xFFUL))
+            || !jal_asm_data_byte(pf, &data, &used, &alloc,
+              (unsigned) ((n >> 24) & 0xFFUL))) {
+          ok = BOOLEAN_FALSE;
+          break;
+        }
+      } else {
+        if ((sv < -128L) || (sv > 255L)) {
+          pfile_log(pf, PFILE_LOG_ERR,
+              "db value %ld out of range -128..255", sv);
+          ok = BOOLEAN_FALSE;
+          break;
+        }
+        if (!jal_asm_data_byte(pf, &data, &used, &alloc,
+            (unsigned) ((unsigned long) sv & 0xFFUL))) {
+          ok = BOOLEAN_FALSE;
+          break;
+        }
+      }
+    }
+    if (!pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, ",")) {
+      break;
+    }
+  }
+  if (!ok) {
+    FREE(data);
+    jal_asm_skip_statement(pf, &here);
+    return;
+  }
+  if (!used) {
+    FREE(data);
+    return;
+  }
+  if (!is_dw && (used & 3)) {
+    size_t pad;
+
+    pad = 4 - (used & 3);
+    while (pad--) {
+      if (!jal_asm_data_byte(pf, &data, &used, &alloc, 0)) {
+        FREE(data);
+        return;
+      }
+    }
+    if (pfile_flag_test(pf, PFILE_FLAG_WARN_MISC)) {
+      pfile_log(pf, PFILE_LOG_WARN,
+          "db size is not a multiple of 4, padded");
+    }
+  }
+  {
+    cmd_t cmd;
+
+    cmd = cmd_asm_alloc(0, VALUE_NONE, 0, 0, VALUE_NONE, LABEL_NONE, 0,
+        used, data);
+    if (cmd) {
+      cmd_asm_kind_set(cmd, CMD_ASM_KIND_DATA);
+      pfile_cmd_add(pf, cmd);
+    } else {
+      FREE(data);
+    }
+  }
+  jal_asm_skip_statement(pf, &here);
+}
+
 /* this returns TRUE if at least one token has been absorbed */
 void jal_parse_asm(pfile_t *pf, const pfile_pos_t *statement_start)
 {
-  UNUSED(statement_start);
+  pic_target_cpu_t cpu;
+
+  cpu = asm_target_cpu_get(pf);
+  /* pic_target_cpu_get() only latches at code generation; the back-end
+   * descriptor lookup below needs it now (the same lazy rule the var
+   * allocator uses) */
+  if (PIC_TARGET_CPU_NONE == pic_target_cpu_get(pf)) {
+    pic_target_cpu_set(pf, cpu);
+  }
+  if ((PIC_TARGET_CPU_MIPS32 == cpu) || (PIC_TARGET_CPU_ESP32 == cpu)) {
+    if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "local")) {
+      jal_asm_local(pf);
+    } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "db")
+        || pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "ds")) {
+      /* DS is the 14-bit packed-string directive on the classic
+       * cores; on 32-bit it is a plain byte run, like DB */
+      jal_parse_asm_data32(pf, BOOLEAN_FALSE);
+    } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "dw")) {
+      jal_parse_asm_data32(pf, BOOLEAN_TRUE);
+    } else {
+      jal_parse_asm_raw(pf, statement_start);
+    }
+    return;
+  }
   if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "db")) {
     jal_parse_asm_data(pf, jal_parse_asm_db);
   } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "dw")) {
@@ -411,16 +1069,7 @@ void jal_parse_asm(pfile_t *pf, const pfile_pos_t *statement_start)
   } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "ds")) {
     jal_parse_asm_data(pf, jal_parse_asm_ds);
   } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "local")) {
-    /* declare some local labels */
-    do {
-      const char *ptr;
-
-      ptr = pf_token_get(pf, PF_TOKEN_NEXT);
-      if (jal_token_is_identifier(pf)) {
-        label_release(pfile_label_alloc(pf, ptr));
-        pf_token_get(pf, PF_TOKEN_NEXT);
-      }
-    } while (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, ","));
+    jal_asm_local(pf);
   } else {
     unsigned     flags;
     size_t       ii;

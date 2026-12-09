@@ -1,0 +1,47 @@
+-- ------------------------------------------------------
+-- Title: ESP32 @sim_validate — inline asm goto
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    ESP32 inline assembly: `asm goto <expr>` is a one-way transfer to
+--    the run-time address in the expression.  The target sets done
+--    and parks; the fall-through store (done = 2) must never run.
+--
+-- Notes:
+--    ./bin/jalv3-x86-64 -s 'lib;tests' tests/esp32/esp32_body_asm_goto.jal
+--
+-- @sim_validate begin
+-- duration_s: 5.0
+-- machine: esp32
+-- expect byte v_done 1
+-- @sim_validate end
+
+include regression_esp32_device
+
+var volatile byte done = 0
+var volatile byte skip = 1
+var dword p
+var dword guard = 0
+
+procedure _asm_goto_target is
+   -- guard was live just before the transfer; the asm block must have
+   -- written it back to RAM or this read sees the initial 0
+   if guard == 0x12345678 then
+      done = 1
+   end if
+   forever loop
+   end loop
+end procedure
+
+if skip == 0 then
+   _asm_goto_target()
+end if
+
+guard = 0x12345678
+p = whereis(_asm_goto_target)
+asm goto p
+done = 2
+forever loop
+end loop

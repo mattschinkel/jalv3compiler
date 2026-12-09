@@ -23,9 +23,9 @@ pic18	indirect_addressing	accept	34
 pic32	tag_fold	fold	-
 pic32	masked_predicate	fold	-
 pic32	logical_fold	fold	-
-pic32	byref_view_const	accept	119
-pic32	byref_view_runtime	accept	123
-pic32	indirect_addressing	accept	115
+pic32	byref_view_const	accept	136
+pic32	byref_view_runtime	accept	140
+pic32	indirect_addressing	accept	131
 esp32	tag_fold	fold	-
 esp32	masked_predicate	fold	-
 esp32	logical_fold	fold	-

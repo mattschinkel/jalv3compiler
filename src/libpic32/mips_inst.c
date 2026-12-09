@@ -273,6 +273,19 @@ static unsigned long mips_inst_encode_mips32(const mips_code_t code)
        * variant + no-RMW variant print). */
       return 0x41606020UL;
 
+    case MIPS_OP_DI:
+      /* di: 0x41606000 (GAS-pinned twin of ei) -- clears Status.IE
+       * atomically without touching EXL/ERL */
+      return 0x41606000UL;
+
+    case MIPS_OP_RAW:
+      /* inline-asm word, pre-encoded by mips_asm.c */
+      return (unsigned long) (unsigned) code->imm;
+
+    case MIPS_OP_DATA:
+      /* inline-asm data has no instruction encoding (hex writer only) */
+      return 0;
+
     case MIPS_OP_ERET:
       return ((unsigned long) MIPS_MAJ_COP0 << 26)
            | ((unsigned long) MIPS_COP0_CO << 21)
@@ -757,6 +770,9 @@ static unsigned long mips_inst_encode_micromips(const mips_code_t code)
            | (unsigned long) MM_POOL32FXF;
     }
     case MIPS_OP_WRPGPR:
+    case MIPS_OP_DI:
+    case MIPS_OP_RAW:
+    case MIPS_OP_DATA:
       /* no microMIPS form: keep the 32-bit word (mixed width is legal) */
       return mips_inst_encode_mips32(code);
     case MIPS_OP_ORG:

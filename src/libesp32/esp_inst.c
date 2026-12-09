@@ -137,6 +137,14 @@ void esp_inst_encode(pfile_t *pf, const esp_code_t code,
       out[2] = 0x00;
       break;
 
+    case ESP_OP_RAW:
+      /* fixed 24-bit inline-asm word, little-endian in memory; each
+       * table entry in esp_asm.c is GAS-pinned */
+      out[0] = (unsigned char) (code->imm32 & 0xFFUL);
+      out[1] = (unsigned char) ((code->imm32 >> 8) & 0xFFUL);
+      out[2] = (unsigned char) ((code->imm32 >> 16) & 0xFFUL);
+      break;
+
     case ESP_OP_EXTUI: {
       /* EXTUI at, as, shimm, mask: [ (as<<4), (at<<4)|sh,
        * ((mask-1)<<4)|4 ]  (extui a2,a3,5,4 = 30 25 34) */

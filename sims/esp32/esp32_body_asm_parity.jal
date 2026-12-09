@@ -1,0 +1,76 @@
+-- ------------------------------------------------------
+-- Title: ESP32 @sim_validate — inline asm parity
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    ESP32 inline assembly at PIC32/classic parity: variable operands
+--    (`s32i a2, a` / `l32i`), `la`, LOCAL labels with `bne`, `goto
+--    <label>`, inline `dw`/`db` jumped over and read back, and the
+--    bit pseudo-ops `bsf`/`bcf`/`btst`.
+--
+-- Notes:
+--    ./bin/jalv3-x86-64 -s 'lib;tests' tests/esp32/esp32_body_asm_parity.jal
+--
+-- @sim_validate begin
+-- duration_s: 5.0
+-- machine: esp32
+-- expect dword_le v_a 90
+-- expect dword_le v_b 195948557
+-- expect byte v_c 17
+-- expect dword_le v_d 3
+-- expect dword_le v_bset 1
+-- expect dword_le v_bclr 0
+-- expect dword_le v_fv 1144201745
+-- @sim_validate end
+
+include regression_esp32_device
+
+var volatile dword a = 0
+var volatile dword b = 0
+var volatile byte c = 0
+var volatile dword d = 0
+var volatile bit fbit
+var volatile dword bset = 0
+var volatile dword bclr = 0
+var volatile dword fv = 0
+
+assembler
+   local table, table2, after, lp
+   movi a2, 0x5a
+   s32i a2, a
+   l32i a3, a
+   s32i a3, b
+   la a4, c
+   s8i a2, 0(a4)
+   la a6, table
+   l32i a7, 0(a6)
+   s32i a7, b
+   la a6, table2
+   l8ui a7, 0(a6)
+   s8i a7, 0(a4)
+   l32i a7, table+4
+   s32i a7, fv
+   goto after
+table:
+   dw 0x0badf00d
+table2:
+   db 0x11, 0x22, 0x33, 0x44
+after:
+   bsf fbit
+   btst a2, fbit
+   s32i a2, bset
+   bcf fbit
+   btst a2, fbit
+   s32i a2, bclr
+   movi a2, 0
+lp:
+   addi a2, a2, 1
+   movi a3, 3
+   bne a2, a3, lp
+   s32i a2, d
+end assembler
+
+forever loop
+end loop

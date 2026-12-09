@@ -23,6 +23,7 @@
 
 #include "../libcore/pfile.h"
 #include "../libcore/operator.h"
+#include "../libcore/cmd_asm.h"
 #include "../libcore/cmd.h"
 #include "../libcore/value.h"
 #include "../libcore/variable.h"
@@ -123,10 +124,12 @@ typedef enum {
   ESP_OP_NSAU,    /* at = leading-zero count of as             */
   ESP_OP_RFI,     /* return from level >= 2 interrupt         */
   ESP_OP_RFE,     /* return from level-1 interrupt/exception  */
-  ESP_OP_CONST_DATA /* raw data bytes from the variable (3e);   */
+  ESP_OP_CONST_DATA, /* raw data bytes from the variable (3e);   */
                   /* imm = byte count; imm32 = data pointer     */
                   /* imm = shift 0..31, src2 rides in enc     */
   /* Add new opcodes at the end so existing .o enum values stay stable. */
+  ESP_OP_RAW,     /* inline-asm fixed 24-bit word (imm32)      */
+  ESP_OP_ASM_DATA /* inline-asm data bytes (owned cdata, at=len) */
 } esp_opcode_t;
 
 typedef struct esp_code_ *esp_code_t;
@@ -138,6 +141,7 @@ struct esp_code_ {
   unsigned       src2;     /* EXTUI mask-1 (second immediate)    */
   unsigned long  imm32;    /* LIT value                          */
   const unsigned char *cdata; /* CONST_DATA: the bytes (imm = len) */
+  uchar          *owned;      /* ASM_DATA: owned copy (freed with node) */
   esp_code_t     link;
   esp_code_t     target;   /* J: label node; L32R: LIT node      */
   unsigned long  addr;     /* laid-out address                    */
@@ -239,6 +243,21 @@ void       esp_second_core_startup_emit(pfile_t *pf);
 void       esp_second_core_entry_create(pfile_t *pf);   /* sp/WOE/WDT */
 unsigned   esp_isr_level_get(void);          /* armed ISR vector level */
 void       esp_delay_create(pfile_t *pf, variable_const_t usec);
+
+/* inline assembly (esp_asm.c): the mnemonic vocabulary, the parse-time
+ * resolver registered in the back-end descriptor, and the emitter */
+boolean_t  esp_asm_reg_get(const char *name, unsigned *reg);
+boolean_t  esp_asm_parse(pfile_t *pf, const char *mnemonic,
+             size_t arg_ct, const cmd_asm_arg_in_t *args,
+             cmd_asm_raw_t *raw);
+void       esp_asm_data_emit(pfile_t *pf, const cmd_t cmd);
+void       esp_asm_emit(pfile_t *pf, const cmd_t cmd,
+             const cmd_asm_raw_t *raw);
+void       esp_emit_asm_address(pfile_t *pf, value_t val, unsigned reg);
+void       esp_emit_asm_branch(pfile_t *pf, esp_code_t br, label_t lbl);
+void       esp_asm_bit_get(pfile_t *pf, value_t val, unsigned reg);
+void       esp_asm_bit_set(pfile_t *pf, value_t val, boolean_t set);
+void       esp_asm_goto(pfile_t *pf, const cmd_t cmd);
 
 /* instruction encoding (esp_inst.c): writes 3 bytes */
 void       esp_inst_encode(pfile_t *pf, const esp_code_t code,

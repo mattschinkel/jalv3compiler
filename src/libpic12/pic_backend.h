@@ -18,6 +18,7 @@
 #define _pic_backend_h__
 
 #include "../libcore/pfile.h"
+#include "../libcore/cmd_asm.h"
 
 /* back-end descriptor: the per-target delegation seam. A NULL
  * descriptor selects the classic PIC12/14/14H/18/SX implementation in
@@ -41,6 +42,14 @@ typedef struct pic_backend_s {
   /* cores the target has (1 = single-core; 2 = ESP32 PRO+APP).  The
    * classic back end has no descriptor and counts as 1. */
   unsigned       core_ct;
+  /* inline-assembly vocabulary: resolve a register name to its number
+   * (NULL: no raw asm on this target), and translate one parsed
+   * statement into the resolved raw command at PARSE time so invalid
+   * assembly is diagnosed even in code the optimizer later drops. */
+  boolean_t    (*asm_reg_get)(const char *name, unsigned *reg);
+  boolean_t    (*asm_parse)(pfile_t *pf, const char *mnemonic,
+                     size_t arg_ct, const cmd_asm_arg_in_t *args,
+                     cmd_asm_raw_t *raw);
 } pic_backend_t;
 
 #endif /* _pic_backend_h__ */

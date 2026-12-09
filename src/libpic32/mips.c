@@ -113,10 +113,11 @@ static const char *mips_op_name(mips_opcode_t op)
     "mult", "multu", "div", "divu", "mflo", "mfhi",
     "slt", "sltu",
     "beq", "bne", "j", "jal", "jalr", "jr",
-    "mfc0", "mtc0", "cache", "sync", "ehb", "eret", "mtc1", "mfc1",
+    "mfc0", "mtc0", "cache", "sync", "ehb", "wrpgpr", "eret", "mtc1", "mfc1",
     "add.s", "sub.s", "mul.s", "div.s", "neg.s",
     "cvt.s.w", "cvt.w.s", "c.eq.s", "c.lt.s", "c.le.s",
-    "bc1t", "bc1f", "org", "nop", "label", "wait", "ei", "clz"
+    "bc1t", "bc1f", "org", "nop", "label", "wait", "ei", "clz",
+    "di", "raw", "data"
   };
 
   return ((unsigned) op < COUNT(names)) ? names[op] : "?";
@@ -135,6 +136,22 @@ static void mips_asm_listing(pfile_t *pf)
     if (MIPS_OP_LABEL == c->op) {
       pfile_write(pf, pfile_write_asm, "%08lx:             <%lx>\n",
           c->addr, c->addr);
+      continue;
+    }
+    if (MIPS_OP_DATA == c->op) {
+      size_t k;
+      size_t lim;
+
+      pfile_write(pf, pfile_write_asm, "%08lx:             .byte %u",
+          c->addr, (unsigned) c->data_sz);
+      lim = (c->data_sz < 8) ? c->data_sz : 8;
+      for (k = 0; k < lim; k++) {
+        pfile_write(pf, pfile_write_asm, " %02x", c->data[k]);
+      }
+      if (c->data_sz > lim) {
+        pfile_write(pf, pfile_write_asm, " ...");
+      }
+      pfile_write(pf, pfile_write_asm, "\n");
       continue;
     }
     if (MIPS_OP_ORG == c->op) {
@@ -236,6 +253,12 @@ static void mips_asm_listing(pfile_t *pf)
         pfile_write(pf, pfile_write_asm, "jalr $%s, $%s",
             mips_reg_name(c->rd), mips_reg_name(c->rs));
         break;
+      case MIPS_OP_RAW:
+        /* one word from an inline-asm statement: show the encoding, the
+         * source line lives beside it in the IR dump */
+        pfile_write(pf, pfile_write_asm, ".word 0x%08lx",
+            (unsigned long) (unsigned) c->imm);
+        break;
       default:
         pfile_write(pf, pfile_write_asm, "%s", mips_op_name(c->op));
         break;
@@ -274,7 +297,9 @@ const pic_backend_t *pic32_backend_get(void)
     mips_pointer_size_get,
     mips_clock_solve_maybe,
     BOOLEAN_TRUE,             /* task_locals_allowed */
-    1U                        /* core_ct */
+    1U,                       /* core_ct */
+    mips_asm_reg_get,         /* inline-asm register names */
+    mips_asm_parse            /* inline-asm statement resolver */
   };
 
   return &pic32_backend;
@@ -304,6 +329,9 @@ void mips_code_list_reset(pfile_t *pf)
   UNUSED(pf);
   while (mips_list_head) {
     mips_code_t next = mips_list_head->link;
+    if (mips_list_head->data) {
+      FREE(mips_list_head->data);
+    }
     FREE(mips_list_head);
     mips_list_head = next;
   }
@@ -358,6 +386,30 @@ mips_code_t mips_code_r_alloc(mips_opcode_t op, unsigned rd,
     mips_code_append(node);
   }
   return node;
+}
+
+mips_code_t mips_code_data_alloc(const uchar *data, size_t sz)
+{
+  mips_code_t node;
+
+  if (!data || !sz || (sz > 0xFFFFU)) {
+    return 0;
+  }
+  node = MALLOC(sizeof(*node));
+  if (!node) {
+    return 0;
+  }
+  memset(node, 0, sizeof(*node));
+  node->data = MALLOC(sz);
+  if (!node->data) {
+    FREE(node);
+    return 0;
+  }
+  memcpy(node->data, data, sz);
+  node->data_sz = sz;
+  node->op      = MIPS_OP_DATA;
+  node->enc_sz  = (unsigned short) sz;
+  return mips_code_append(node);
 }
 
 mips_code_t mips_code_label_alloc(void)
@@ -597,6 +649,22 @@ void mips_code_layout(pfile_t *pf)
     } else {
       c->addr = addr;
       addr += (unsigned long) mips_inst_size(c);
+    }
+  }
+  /* The I-type branch offset is a 16-bit signed field: a label branch
+   * (asm) far enough away would silently encode a wrapped offset. */
+  for (c = mips_list_head; c; c = c->link) {
+    long off;
+
+    if ((!c->target)
+        || ((MIPS_OP_BEQ != c->op) && (MIPS_OP_BNE != c->op))) {
+      continue;
+    }
+    off = ((long) c->target->addr - ((long) c->addr + 4L)) >> 2;
+    if ((off < -32768L) || (off > 32767L)) {
+      pfile_log(pf, PFILE_LOG_ERR,
+          "branch at 0x%08lx to 0x%08lx is out of range",
+          c->addr, c->target->addr);
     }
   }
 }

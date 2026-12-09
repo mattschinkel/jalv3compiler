@@ -18,6 +18,7 @@
 #include "../libcore/value.h"
 #include "../libcore/variable.h"
 #include "../libcore/label.h"
+#include "../libcore/cmd_asm.h"
 
 /* MIPS32 register numbers (static-frame: params/locals in RAM).
  * Scratch: $t0 address LEA (also last in the caller-saved home pool),
@@ -205,9 +206,12 @@ typedef enum {
   MIPS_OP_LABEL,
   MIPS_OP_WAIT,   /* COP0 wait (JAL sleep) */
   MIPS_OP_EI,     /* Status.IE = 1 (atomic; no RMW)   */
-  MIPS_OP_CLZ     /* rd = count leading zeros of rs (r2 SPECIAL2) */
+  MIPS_OP_CLZ,    /* rd = count leading zeros of rs (r2 SPECIAL2) */
 
   /* Add new opcodes at the end so existing .o enum values stay stable. */
+  MIPS_OP_DI,     /* Status.IE = 0 (atomic; no RMW) */
+  MIPS_OP_RAW,    /* an inline-asm word, pre-encoded (imm holds it) */
+  MIPS_OP_DATA    /* inline-asm data bytes (db/dw) */
 } mips_opcode_t;
 
 #define MIPS_FPR0  0
@@ -226,6 +230,8 @@ struct mips_code_ {
   mips_code_t     target;   /* branch/jump target (a label)   */
   unsigned long   addr;     /* laid-out address                */
   unsigned short  enc_sz;   /* 2 (microMIPS 16) or 4; 0 = hole */
+  uchar          *data;     /* MIPS_OP_DATA: the bytes          */
+  size_t          data_sz;  /* MIPS_OP_DATA: byte count         */
 };
 
 mips_code_t mips_code_list_head(pfile_t *pf);
@@ -235,6 +241,7 @@ void       mips_code_list_set_ends(pfile_t *pf, mips_code_t head,
 void       mips_opt_delay_slot_fill(pfile_t *pf);
 mips_code_t mips_code_alloc(mips_opcode_t op, unsigned rt,
     unsigned rs, int imm);
+mips_code_t mips_code_data_alloc(const uchar *data, size_t sz);
 mips_code_t mips_code_r_alloc(mips_opcode_t op, unsigned rd,
     unsigned rs, unsigned rt, int sa);
 mips_code_t mips_code_label_alloc(void);
@@ -360,6 +367,21 @@ mips_code_t mips_emit_j(label_t lbl);
 
 /* _usec_delay (mips_delay.c) -- SYSCLK cycle-count loops */
 void       mips_delay_create(pfile_t *pf, variable_const_t usec);
+
+/* inline assembly (mips_asm.c): the mnemonic vocabulary, the parse-time
+ * resolver registered in the back-end descriptor, and the emitter that
+ * turns a resolved instruction into opaque MIPS_OP_RAW nodes. */
+boolean_t  mips_asm_reg_get(const char *name, unsigned *reg);
+boolean_t  mips_asm_parse(pfile_t *pf, const char *mnemonic,
+             size_t arg_ct, const cmd_asm_arg_in_t *args,
+             cmd_asm_raw_t *raw);
+void       mips_asm_emit(pfile_t *pf, const cmd_t cmd,
+             const cmd_asm_raw_t *raw);
+void       mips_asm_data_emit(pfile_t *pf, const cmd_t cmd);
+void       mips_emit_asm_address(pfile_t *pf, value_t val, unsigned reg);
+void       mips_asm_bit_get(pfile_t *pf, value_t val, unsigned reg);
+void       mips_asm_bit_set(pfile_t *pf, value_t val, boolean_t set);
+void       mips_asm_goto(pfile_t *pf, const cmd_t cmd);
 
 /* instruction encoding (mips_inst.c) */
 unsigned long mips_inst_encode(const mips_code_t code);

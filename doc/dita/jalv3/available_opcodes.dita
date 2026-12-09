@@ -11,6 +11,9 @@
     'w'</p><p>f -- file register or variable</p><p>n -- literal value, 0 &lt;=
     n &lt;= 255 unless otherwise noted</p><p>k -- label or constant</p></lq>
 
+    <p>This is the classic-core table. PIC32 and ESP32 have their own
+    mnemonics; see <xref href="asm_32bit.dita"/>.</p>
+
     <p>Note that not all opcodes are available on all devices. Check the
     datasheet for a complete description.</p>
 

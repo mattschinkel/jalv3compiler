@@ -297,6 +297,17 @@ static void mips_load_address_of(pfile_t *pf, value_t val, unsigned reg)
   (void) mips_code_r_alloc(MIPS_OP_ADDU, reg, reg, MIPS_REG_T2, 0);
 }
 
+/* Materialize the address of an inline-asm operand (variable, array
+ * element, WHEREIS, ...) into `reg`.  Public wrapper for mips_asm.c:
+ * the asm emitter has already flushed the compiler's homes, and the
+ * destination is scratched from the cache and the home allocator. */
+void mips_emit_asm_address(pfile_t *pf, value_t val, unsigned reg)
+{
+  mips_reg_cache_clobber(reg);
+  mips_alloc_scratch_clobber(pf, reg);
+  mips_load_address_of(pf, val, reg);
+}
+
 void mips_load_value(pfile_t *pf, value_t val, unsigned reg);
 void mips_load_value_nofill(pfile_t *pf, value_t val, unsigned reg);
 static void mips_load_value_common(pfile_t *pf, value_t val, unsigned reg,
@@ -3431,8 +3442,23 @@ void mips_op_generate(pfile_t *pf, const cmd_t cmd)
     return;
   }
   if (CMD_TYPE_ASM == type) {
-    pfile_log(pf, PFILE_LOG_ERR,
-        "inline assembly is not supported on PIC32");
+    if (CMD_ASM_KIND_GOTO == cmd_asm_kind_get(cmd)) {
+      mips_asm_goto(pf, cmd);
+      return;
+    }
+    if (CMD_ASM_KIND_DATA == cmd_asm_kind_get(cmd)) {
+      mips_asm_data_emit(pf, cmd);
+      return;
+    }
+    {
+      cmd_asm_raw_t raw;
+
+      if (cmd_asm_raw_get(cmd, &raw)) {
+        mips_asm_emit(pf, cmd, &raw);
+        return;
+      }
+    }
+    pfile_log(pf, PFILE_LOG_ERR, "malformed inline assembly command");
     return;
   }
   if ((CMD_TYPE_BLOCK_START == type) || (CMD_TYPE_BLOCK_END == type)
@@ -3723,4 +3749,20 @@ void mips_op_generate(pfile_t *pf, const cmd_t cmd)
     }
     mips_store_value(pf, dst, rd);
   }
+}
+
+/* inline-asm bit operands: expose the compiler's own bit load/store so
+ * bsf/bcf/btst get the same packed-bit semantics as JAL code */
+void mips_asm_bit_get(pfile_t *pf, value_t val, unsigned reg)
+{
+  mips_load_bit(pf, val, reg);
+  mips_reg_cache_clobber(reg);
+  mips_alloc_scratch_clobber(pf, reg);
+}
+
+void mips_asm_bit_set(pfile_t *pf, value_t val, boolean_t set)
+{
+  (void) mips_code_alloc(MIPS_OP_ADDIU, MIPS_REG_K0, MIPS_REG_ZERO,
+      set ? 1 : 0);
+  mips_store_bit(pf, val, MIPS_REG_K0);
 }

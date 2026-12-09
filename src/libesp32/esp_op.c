@@ -401,6 +401,14 @@ static void esp_load_value(pfile_t *pf, value_t val, unsigned reg)
     esp_load_deref(pf, val, reg, dsz, value_is_signed(val));
     return;
   }
+  if (value_is_value(val) || value_is_label(val)
+      || value_is_function(val)) {
+    /* WHEREIS(...) / a procedure or code-label address: materialize the
+     * address, do not read it as a value (the MIPS back end has the
+     * same early branch in mips_load_value) */
+    esp_load_address_of(pf, val, reg);
+    return;
+  }
   if (value_is_pointer(val)
       || value_flag_test(val, VALUE_FLAG_PTR_SLOT_RAW)) {
     /* pointer slots are always 4 bytes; the def's baked-in size can
@@ -4055,8 +4063,23 @@ void esp_op_generate(pfile_t *pf, const cmd_t cmd)
   }
 
   if (CMD_TYPE_ASM == type) {
-    pfile_log(pf, PFILE_LOG_ERR,
-        "inline assembly is not supported on ESP32");
+    if (CMD_ASM_KIND_GOTO == cmd_asm_kind_get(cmd)) {
+      esp_asm_goto(pf, cmd);
+      return;
+    }
+    if (CMD_ASM_KIND_DATA == cmd_asm_kind_get(cmd)) {
+      esp_asm_data_emit(pf, cmd);
+      return;
+    }
+    {
+      cmd_asm_raw_t raw;
+
+      if (cmd_asm_raw_get(cmd, &raw)) {
+        esp_asm_emit(pf, cmd, &raw);
+        return;
+      }
+    }
+    pfile_log(pf, PFILE_LOG_ERR, "malformed inline assembly command");
     return;
   }
 
@@ -4585,4 +4608,44 @@ void esp_op_reset(void)
 void esp_emit_value_load(pfile_t *pf, value_t val, unsigned reg)
 {
   esp_load_value(pf, val, reg);
+}
+
+/* inline-asm helpers: the asm table lives in esp_asm.c but the
+ * address/branch/bit machinery is here */
+void esp_emit_asm_address(pfile_t *pf, value_t val, unsigned reg)
+{
+  esp_load_address_of(pf, val, reg);
+}
+
+void esp_emit_asm_branch(pfile_t *pf, esp_code_t br, label_t lbl)
+{
+  esp_branch_target(pf, br, lbl);
+}
+
+void esp_asm_bit_get(pfile_t *pf, value_t val, unsigned reg)
+{
+  esp_load_bit(pf, val, reg);
+}
+
+void esp_asm_bit_set(pfile_t *pf, value_t val, boolean_t set)
+{
+  (void) esp_code_alloc(ESP_OP_MOVI, ESP_REG_A2, 0, set ? 1 : 0);
+  esp_store_bit(pf, val, ESP_REG_A2);
+}
+
+/* inline `asm goto <expr>`: materialize the target address in a2 and
+ * jump.  a2 is a call0 scratch register; nothing is live in it across
+ * a command boundary.  The transfer never returns. */
+void esp_asm_goto(pfile_t *pf, const cmd_t cmd)
+{
+  label_t lbl;
+
+  lbl = cmd_asm_lbl_get(cmd);
+  if (LABEL_NONE != lbl) {
+    esp_emit_label_addr(pf, ESP_REG_A5, lbl);
+    (void) esp_code_alloc(ESP_OP_JX, 0, ESP_REG_A5, 0);
+    return;
+  }
+  esp_load_value(pf, cmd_asm_val_get(cmd), ESP_REG_A2);
+  (void) esp_code_alloc(ESP_OP_JX, 0, ESP_REG_A2, 0);
 }

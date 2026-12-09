@@ -70,6 +70,19 @@ static void mips_code_rw(const mips_code_t c, mips_rset_t *rd,
   if (!c) {
     return;
   }
+  if ((MIPS_OP_RAW == c->op) || (MIPS_OP_DATA == c->op)) {
+    /* inline assembly is opaque: claim every register and HILO so no
+     * pass can fold, float or prune anything across it */
+    unsigned r;
+
+    for (r = 0; r < 32; r++) {
+      mips_rset_add(rd, r);
+      mips_rset_add(wr, r);
+    }
+    rd->hilo = 1;
+    wr->hilo = 1;
+    return;
+  }
   switch (c->op) {
     case MIPS_OP_LUI:
       mips_rset_add(wr, c->rt);
@@ -184,6 +197,8 @@ static int mips_code_is_movable(const mips_code_t c)
     case MIPS_OP_DIV:
     case MIPS_OP_DIVU:
     case MIPS_OP_WAIT:
+    case MIPS_OP_RAW:
+    case MIPS_OP_DATA:
       return 0;
     default:
       return 1;

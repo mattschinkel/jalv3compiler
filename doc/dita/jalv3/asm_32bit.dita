@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="asm_32bit">
+  <title>Inline Assembly on PIC32 and ESP32</title>
+
+  <body>
+    <p>The 32-bit targets take inline assembly through the same
+    <codeph>ASM</codeph> statement as the classic cores, but the
+    vocabulary is the target's own, and it is resolved (and diagnosed)
+    while the program is parsed. The classic file-register opcodes and
+    the <codeph>BANK</codeph>/<codeph>PAGE</codeph> prefixes do not
+    exist here; see <xref href="assembly.dita"/> for the classic
+    cores.</p>
+
+    <p>An assembly statement is opaque to the compiler. Every value the
+    compiler keeps in a register is written back to RAM before the
+    block, and the compiler assumes the block may change any register:
+    do not expect a JAL variable to be in a particular register, and do
+    not touch the stack pointer, frame pointer or global pointer unless
+    you are deliberately leaving the compiler's world.</p>
+
+    <p>There are two statement forms and a block form. A single
+    instruction is one <codeph>ASM</codeph> statement:</p>
+
+    <codeblock>          ASM <i>mnemonic</i> [<i>operand</i>[, <i>operand</i>...]]
+          ASM GOTO <i>target</i></codeblock>
+
+    <p>Several instructions can be written as a block, with no
+    <codeph>ASM</codeph> on each line (the same block form the classic
+    cores use; the terminator is <codeph>END ASSEMBLER</codeph>, not
+    <codeph>END ASM</codeph>):</p>
+
+    <codeblock>          ASSEMBLER
+             <i>mnemonic</i> [<i>operand</i>[, <i>operand</i>...]]
+             ...
+          END ASSEMBLER</codeblock>
+
+    <p><codeph>ASM GOTO</codeph> transfers control and does not return.
+    The target is a declared code label (a same-image jump) or an
+    expression: a constant (the usual case for a loader jumping to a
+    fixed application address) or a run-time value such as
+    <codeph>WHEREIS(some_procedure)</codeph>. On PIC32 a label becomes
+    <codeph>j</codeph> plus a delay slot, and an expression is
+    materialized in <codeph>$k0</codeph> then
+    <codeph>jr $k0</codeph>; on ESP32 the expression goes through
+    <codeph>a2</codeph> and <codeph>jx a2</codeph> (an ESP32 label
+    target is refused). The compiler still emits the code after the
+    statement, but that code never runs.</p>
+
+    <p>PIC32 operands are registers, constant expressions, memory
+    references written <codeph>offset(base)</codeph>, the address of a
+    JAL object, or a declared label. PIC32 registers may be written with
+    or without the <codeph>$</codeph> (<codeph>$t0</codeph> or
+    <codeph>t0</codeph>) and by number (0-31); the usual names
+    (<codeph>zero</codeph>, <codeph>at</codeph>,
+    <codeph>v0</codeph>-<codeph>v1</codeph>,
+    <codeph>a0</codeph>-<codeph>a3</codeph>,
+    <codeph>t0</codeph>-<codeph>t9</codeph>,
+    <codeph>s0</codeph>-<codeph>s8</codeph>,
+    <codeph>k0</codeph>-<codeph>k1</codeph>, <codeph>gp</codeph>,
+    <codeph>sp</codeph>, <codeph>fp</codeph>, <codeph>ra</codeph>) are
+    accepted. ESP32 registers are <codeph>a0</codeph> through
+    <codeph>a15</codeph>.</p>
+
+    <p>A memory operand may name a JAL object directly, which is the
+    32-bit counterpart of the classic "variable as a file register":
+    <codeph>sw $t0, counter</codeph>, <codeph>lw $t1, counter+4</codeph>,
+    <codeph>lw $t2, buffer[i]</codeph>. The object's address is
+    materialized in <codeph>$k1</codeph> and the instruction uses
+    <codeph>0($k1)</codeph>, so <codeph>$k1</codeph> is reserved inside
+    such a statement. <codeph>LA rd, object</codeph> (or
+    <codeph>LA rd, label</codeph>) materializes an address into a
+    register for any other use. One variable operand is allowed per
+    statement, and a store to a constant is refused.</p>
+
+    <p>PIC32 bit operands are supported by three pseudo-ops, which use
+    the compiler's own packed-bit access:</p>
+
+    <codeblock>          bsf bitvar                -- set the bit
+          bcf bitvar                -- clear the bit
+          btst rd, bitvar           -- rd = 0 or 1</codeblock>
+
+    <p>A bit variable is not a plain memory operand; it is only accepted
+    by these three mnemonics. PIC32 labels and branches:</p>
+
+    <codeblock>          LOCAL name[, name...]     -- declare, inside the block or before it
+          name:                     -- define
+          j label                   jal label   |   call label
+          beq rs, rt, label         bne rs, rt, label
+          beqz rs, label            bnez rs, label</codeblock>
+
+    <p>Labels are only meaningful inside an <codeph>ASSEMBLER</codeph>
+    block (as on the classic cores). A label branch emitted this way
+    gets an automatic delay-slot <codeph>nop</codeph>; the raw
+    <codeph>jr</codeph> and <codeph>jalr</codeph> forms do not, so their
+    next statement must be the delay slot. A branch target must be in
+    range of the encoding.</p>
+
+    <p>PIC32 inline data (inside or outside a block):</p>
+
+    <codeblock>          DB list                   -- bytes; a run is padded to 4 bytes
+          DS list                   -- same as DB on the 32-bit targets
+          DW list                   -- 32-bit little-endian words</codeblock>
+
+    <p><codeph>DB</codeph> and <codeph>DS</codeph> accept numbers and
+    strings; <codeph>DW</codeph> accepts 32-bit numbers. On the classic
+    cores <codeph>DS</codeph> packs two 7-bit values into a 14-bit
+    program word; there is no such program word on a 32-bit target, so
+    <codeph>DS</codeph> is a plain byte run here. The bytes go directly
+    into the code stream, so the program must branch over them. Data
+    must be 4-byte aligned, which is why <codeph>DB</codeph> pads. A
+    label may be used with an offset (<codeph>LA rd, table+4</codeph>,
+    <codeph>LW rt, table+4</codeph>); the offset is added to the label
+    address.</p>
+
+    <p>A <codeph>BEQ</codeph>/<codeph>BNE</codeph> offset is a signed
+    16-bit field; a branch farther than that is a compile error rather
+    than a wrapped offset.</p>
+
+    <p>PIC32 mnemonics:</p>
+
+    <codeblock>          nop  sync  ehb  eret  di  ei  wait
+          li rt, imm            (one instruction when imm fits 16 bits,
+                                 otherwise lui + ori)
+          move rd, rs
+          lui rt, imm
+          ori rt, rs, imm       andi / xori / addiu likewise
+          addu rd, rs, rt       subu / and / or / xor / slt / sltu
+          sll rd, rt, sa        srl / sra
+          sllv rd, rt, rs       srlv / srav
+          mult rs, rt           multu / div / divu
+          mfhi rd               mflo rd
+          mfc0 rt, reg[, sel]   mtc0 rt, reg[, sel]
+          cache op, offset(base)
+          clz rd, rs
+          jr rs                 jalr rs   |   jalr rd, rs
+          la rd, object|label   j label   |   jal label   |   call label
+          beq rs, rt, label     bne rs, rt, label
+          beqz rs, label        bnez rs, label
+          bsf bitvar            bcf bitvar   |   btst rd, bitvar
+          lw rt, offset(base)   sw / lb / lbu / lh / lhu / sb / sh
+          lw rt, object         sw / sb / sh likewise</codeblock>
+
+    <p>ESP32 mnemonics (24-bit core forms only):</p>
+
+    <codeblock>          nop  isync  rsync  esync  dsync  memw  rfe
+          waiti [level]
+          movi at, imm          (signed 12-bit)
+          addi at, as, imm      (signed 8-bit)
+          move at, as           neg at, as
+          add at, as, ar        sub / and / or / xor likewise
+          ssl as                ssr as
+          sll at, as            srl / sra
+          rsr at, sr            wsr at, sr
+          jx as                 callx0 as
+          l32i at, offset(as)   s32i / l8ui / l16ui / l16si / s8i / s16i</codeblock>
+
+    <p>A load or store offset is the byte offset; it must be a multiple
+    of the access size and fit the instruction's scaled field.</p>
+
+    <p>ESP32 has the same source surface as PIC32:</p>
+
+    <codeblock>          la ad, object|label   j label   |   jal label   |   call label
+          beq as, at, label     bne as, at, label
+          beqz as, label        bnez as, label
+          bsf bitvar            bcf bitvar   |   btst ad, bitvar
+          DB / DS / DW          inline data (4-byte aligned)</codeblock>
+
+    <p>Variable and label addresses use a scratch register chosen from
+    <codeph>a2</codeph>-<codeph>a7</codeph> that the statement does not
+    name; <codeph>la</codeph> writes the register you name. A label
+    <codeph>j</codeph>/<codeph>jal</codeph>/<codeph>GOTO</codeph> uses
+    <codeph>a5</codeph> for the address (L32R + JX/CALLX0), so it has
+    no range limit; a <codeph>BEQ</codeph>/<codeph>BNE</codeph> is a
+    direct BRI8 branch that the layout relaxes when needed. Inline data
+    is padded to a 4-byte boundary before and after, so a label before
+    it lands on the data start.</p>
+
+    <p>Not available:</p>
+
+    <ul>
+      <li>ESP32 density (16-bit) encodings and the windowed-ABI
+      instructions (<codeph>entry</codeph>, <codeph>retw</codeph>,
+      <codeph>call8</codeph>); the compiler and its runtime are call0,
+      so a block cannot rotate a register window. Not available on
+      PIC32: inline assembly under <codeph>PRAGMA ISA
+      MICROMIPS</codeph> (the table emits MIPS32 words).</li>
+
+      <li><codeph>DS</codeph> is byte data on the 32-bit targets, not
+      the classic 14-bit two-values-per-word packing.</li>
+
+      <li>No generic bit memory operands: a <codeph>VAR BIT</codeph> is
+      only accepted by <codeph>bsf</codeph>/<codeph>bcf</codeph>/
+      <codeph>btst</codeph>.</li>
+    </ul>
+
+    <p>An invalid mnemonic, register, label or immediate is an error
+    even when the statement is in code the optimizer later removes.</p>
+  </body>
+</topic>

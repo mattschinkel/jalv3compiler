@@ -172,6 +172,8 @@ static const char *esp_op_mnemonic(esp_opcode_t op)
     case ESP_OP_NSAU:    return "nsau";
     case ESP_OP_RFI:     return "rfi";
     case ESP_OP_RFE:     return "rfe";
+    case ESP_OP_RAW:     return "raw";
+    case ESP_OP_ASM_DATA: return "asm_data";
     default:             return "?";
   }
 }
@@ -197,7 +199,7 @@ void esp_asm_listing(pfile_t *pf)
           (unsigned) ((c->imm32 >> 24) & 0xFF), c->imm32);
       continue;
     }
-    if (ESP_OP_CONST_DATA == c->op) {
+    if ((ESP_OP_CONST_DATA == c->op) || (ESP_OP_ASM_DATA == c->op)) {
       pfile_write(pf, pfile_write_asm, "%08lx:             .data %u bytes\n",
           c->addr, c->at);
       continue;
@@ -213,9 +215,12 @@ void esp_asm_listing(pfile_t *pf)
           pfile_write(pf, pfile_write_asm, "l32r a%u, [%08lx]",
               c->at, c->target ? c->target->addr : 0UL);
           break;
-        case ESP_OP_MOVI:
         case ESP_OP_SSL:
         case ESP_OP_SSR:
+          pfile_write(pf, pfile_write_asm, "%s a%u",
+              esp_op_mnemonic(c->op), c->as);
+          break;
+        case ESP_OP_MOVI:
         case ESP_OP_BEQZ:
         case ESP_OP_BNEZ:
         case ESP_OP_NSAU:
@@ -313,6 +318,28 @@ void esp_image_write(pfile_t *pf)
           || !esp_buf_put(&seg, (unsigned char) (c->imm32 >> 16))
           || !esp_buf_put(&seg, (unsigned char) (c->imm32 >> 24))) {
         goto oom;
+      }
+    } else if (ESP_OP_ASM_DATA == c->op) {
+      const unsigned char *data = c->cdata;
+      unsigned       k;
+
+      /* the layout places asm data on a 4-byte boundary; the stream
+       * before it can end mid-word (3-byte instructions), so pad
+       * BEFORE the bytes to land on the literal's address */
+      while (seg.len & 3UL) {
+        if (!esp_buf_put(&seg, 0)) {
+          goto oom;
+        }
+      }
+      for (k = 0; k < (unsigned) c->at; k++) {
+        if (!esp_buf_put(&seg, data[k])) {
+          goto oom;
+        }
+      }
+      while (seg.len & 3UL) {
+        if (!esp_buf_put(&seg, 0)) {
+          goto oom;
+        }
       }
     } else if (ESP_OP_CONST_DATA == c->op) {
       const unsigned char *data = c->cdata;

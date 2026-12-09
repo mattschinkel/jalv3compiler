@@ -1,0 +1,76 @@
+-- ------------------------------------------------------
+-- Title: PIC32MX270F256B @sim_validate — inline asm parity
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    PIC32 inline assembly at classic-asm parity: variable operands
+--    (`sw $t0, a` / `lw` / `la`), LOCAL labels with `j`/`bne`, and
+--    inline data (`dw` jumped over, read back through `la`+`lw`).
+--
+-- Notes:
+--    ./bin/jalv3-x86-64 -s 'lib;tests' tests/pic32/32mx270f256b_asm_parity.jal
+--
+-- @sim_validate begin
+-- duration_s: 0.5
+-- machine: pic32mx7-explorer16
+-- expect dword_le v_a 305419896
+-- expect dword_le v_b 195948557
+-- expect byte v_c 90
+-- expect dword_le v_d 3
+-- expect dword_le v_e 1144201745
+-- expect dword_le v_bset 1
+-- expect dword_le v_bclr 0
+-- @sim_validate end
+
+include regression_32mx270f256b_device
+
+var volatile dword a = 0
+var volatile dword b = 0
+var volatile byte c = 0
+var volatile dword d = 0
+var volatile dword e = 0
+var volatile bit fbit
+var volatile dword bset = 0
+var volatile dword bclr = 0
+
+assembler
+   local table, table2, after_table, lp
+   -- variable operands: store/load a JAL object, take its address
+   li $t0, 0x12345678
+   sw $t0, a
+   lw $t1, a
+   sw $t1, b
+   la $t2, c
+   li $t3, 0x5a
+   sb $t3, 0($t2)
+   -- inline data jumped over, then read back through its label
+   la $t4, table
+   lw $t5, 0($t4)
+   sw $t5, b
+   lw $t9, table+4
+   sw $t9, e
+   goto after_table
+table:
+   dw 0x0badf00d
+table2:
+   db 0x11, 0x22, 0x33, 0x44
+after_table:
+   -- labels and a conditional branch
+   li $t6, 0
+lp:
+   addiu $t6, $t6, 1
+   li $t7, 3
+   bne $t6, $t7, lp
+   sw $t6, d
+   bsf fbit
+   btst $t0, fbit
+   sw $t0, bset
+   bcf fbit
+   btst $t0, fbit
+   sw $t0, bclr
+end assembler
+
+forever loop
+end loop

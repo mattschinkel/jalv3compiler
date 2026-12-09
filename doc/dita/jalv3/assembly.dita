@@ -16,6 +16,10 @@
              <i>statements</i>
           END ASSEMBLER</codeblock>
 
+    <p>This topic covers the classic PIC cores. PIC32 and ESP32 use
+    their own mnemonic vocabulary and forms; see
+    <xref href="asm_32bit.dita"/>.</p>
+
     <p>Using assembly should be a last resort -- it is needed only when either
     a feature is not possible using JALv3 (for example, the TRIS and OPTION
     codes), or when speed is of the essence. JALv3 includes the entire

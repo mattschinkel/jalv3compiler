@@ -8,7 +8,9 @@
  ** Original Author: Kyle A. York
  ** Author: Matthew Schinkel, 2026
  ** Changes: opcode made opaque; the classic-PIC semantics live in
- **   libpic12/pic_asmcmd.c and are registered via cmd_asm_semantics_set
+ **   libpic12/pic_asmcmd.c and are registered via cmd_asm_semantics_set;
+ **   the 32-bit back ends store a resolved raw instruction / goto on the
+ **   same command (cmd_asm_kind_t)
  **
  ***********************************************************/
 #ifndef cmd_asm_h__
@@ -51,6 +53,54 @@ flag_t       cmd_asm_flag_get_all(const cmd_t cmd);
 size_t       cmd_asm_data_sz_get(const cmd_t cmd);
 uchar       *cmd_asm_data_get(const cmd_t cmd);
 void         cmd_asm_data_set(cmd_t cmd, size_t sz, uchar *data);
+
+/* 32-bit back ends (PIC32 / ESP32) take their inline assembly through
+ * the same IR command, but store a resolved instruction instead of a
+ * classic PIC opcode.  The kind field keeps the two vocabularies apart:
+ * generic libcore code (dump, use/def, successor, const analysis) only
+ * ever sees the classic semantics. */
+typedef enum {
+  CMD_ASM_KIND_CLASSIC = 0,
+  CMD_ASM_KIND_RAW,       /* one back-end instruction, operands resolved */
+  CMD_ASM_KIND_GOTO,      /* transfer control to a label or the address
+                           * in `val` */
+  CMD_ASM_KIND_DATA       /* inline data bytes in `data` */
+} cmd_asm_kind_t;
+
+/* Input operand the front end builds for one raw statement. */
+typedef enum {
+  CMD_ASM_ARG_REG = 1,
+  CMD_ASM_ARG_IMM,        /* constant value in `imm` */
+  CMD_ASM_ARG_MEM,        /* `imm(base)` */
+  CMD_ASM_ARG_VAR,        /* address of the lvalue in `value` */
+  CMD_ASM_ARG_LABEL       /* code label named `reg` */
+} cmd_asm_arg_kind_t;
+
+typedef struct cmd_asm_arg_in_ {
+  cmd_asm_arg_kind_t kind;
+  const char        *reg;   /* REG / MEM base name, '$'-less */
+  unsigned long      imm;   /* IMM value / MEM byte offset */
+  const char        *base;  /* MEM base name */
+  value_t            value; /* VAR: the lvalue whose address is used */
+} cmd_asm_arg_in_t;
+
+/* Resolved operand, stored on the command. */
+#define CMD_ASM_RAW_ARG_MAX 3
+typedef struct cmd_asm_raw_ {
+  unsigned op;              /* back-end mnemonic id */
+  unsigned ct;
+  struct {
+    unsigned kind;          /* cmd_asm_arg_kind_t */
+    unsigned reg;           /* resolved register number */
+    unsigned base;          /* resolved MEM base register */
+    long     imm;           /* immediate / byte offset */
+  } arg[CMD_ASM_RAW_ARG_MAX];
+} cmd_asm_raw_t;
+
+cmd_asm_kind_t cmd_asm_kind_get(const cmd_t cmd);
+void           cmd_asm_kind_set(cmd_t cmd, cmd_asm_kind_t kind);
+boolean_t      cmd_asm_raw_get(const cmd_t cmd, cmd_asm_raw_t *raw);
+void           cmd_asm_raw_set(cmd_t cmd, const cmd_asm_raw_t *raw);
 
 /* Back-end semantics for asm commands: dump rendering, use/def
  * classification, control-flow successors, and the two properties the

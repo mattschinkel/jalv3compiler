@@ -170,7 +170,9 @@ const pic_backend_t *esp32_backend_get(void)
     esp_pointer_size_get,
     esp32_clock_solve_maybe,
     BOOLEAN_TRUE,             /* task_locals_allowed */
-    2U                        /* core_ct: PRO + APP */
+    2U,                       /* core_ct: PRO + APP */
+    esp_asm_reg_get,          /* inline-asm register names */
+    esp_asm_parse             /* inline-asm statement resolver */
   };
 
   return &esp32_backend;
@@ -187,6 +189,10 @@ void esp_code_list_reset(pfile_t *pf)
   UNUSED(pf);
   while (esp_list_head) {
     esp_code_t next = esp_list_head->link;
+
+    if (esp_list_head->owned) {
+      FREE(esp_list_head->owned);
+    }
     FREE(esp_list_head);
     esp_list_head = next;
   }
@@ -369,7 +375,7 @@ void esp_code_layout(pfile_t *pf)
      * the data drifts ahead of the bound pool literals. */
     addr = ESP32_IRAM_BASE + pool_bytes;
     for (c = esp_list_head; c; c = c->link) {
-      if (ESP_OP_CONST_DATA == c->op) {
+      if ((ESP_OP_CONST_DATA == c->op) || (ESP_OP_ASM_DATA == c->op)) {
         unsigned sz = ((unsigned) c->at + 3U) & ~3U;
 
         addr = (addr + 3UL) & ~3UL;
@@ -382,6 +388,17 @@ void esp_code_layout(pfile_t *pf)
         }
         c->addr = addr;
         addr += (unsigned long) sz;
+      } else if (ESP_OP_LABEL == c->op) {
+        esp_code_t next;
+
+        next = c->link;
+        while (next && (ESP_OP_LABEL == next->op)) {
+          next = next->link;
+        }
+        if (next && (ESP_OP_ASM_DATA == next->op)) {
+          addr = (addr + 3UL) & ~3UL;
+        }
+        c->addr = addr;
       } else {
         c->addr = addr;
         if (c->enc_sz) {
@@ -518,15 +535,26 @@ void esp_code_layout(pfile_t *pf)
     /* Arduino bootloader scenario: code will be copied from 0x10000 to 0x0000 */
     /* Entry point should be relative to where the code will actually execute */
     for (c = esp_list_head; c; c = c->link) {
-      if (ESP_OP_CONST_DATA == c->op) {
+      if ((ESP_OP_CONST_DATA == c->op) || (ESP_OP_ASM_DATA == c->op)) {
         unsigned sz = ((unsigned) c->at + 3U) & ~3U;
 
         addr = (addr + 3UL) & ~3UL;   /* matches the image writer */
         c->addr = addr;
-        if (!esp_entry_addr) {
+        if ((ESP_OP_CONST_DATA == c->op) && !esp_entry_addr) {
           esp_entry_addr = addr;
         }
         addr += (unsigned long) sz;
+      } else if (ESP_OP_LABEL == c->op) {
+        esp_code_t next;
+
+        next = c->link;
+        while (next && (ESP_OP_LABEL == next->op)) {
+          next = next->link;
+        }
+        if (next && (ESP_OP_ASM_DATA == next->op)) {
+          addr = (addr + 3UL) & ~3UL;
+        }
+        c->addr = addr;
       } else {
         c->addr = addr;
         if (c->enc_sz) {
@@ -540,15 +568,26 @@ void esp_code_layout(pfile_t *pf)
   } else {
     /* Normal entry point calculation */
     for (c = esp_list_head; c; c = c->link) {
-      if (ESP_OP_CONST_DATA == c->op) {
+      if ((ESP_OP_CONST_DATA == c->op) || (ESP_OP_ASM_DATA == c->op)) {
         unsigned sz = ((unsigned) c->at + 3U) & ~3U;
 
         addr = (addr + 3UL) & ~3UL;   /* matches the image writer */
         c->addr = addr;
-        if (!esp_entry_addr) {
+        if ((ESP_OP_CONST_DATA == c->op) && !esp_entry_addr) {
           esp_entry_addr = addr;
         }
         addr += (unsigned long) sz;
+      } else if (ESP_OP_LABEL == c->op) {
+        esp_code_t next;
+
+        next = c->link;
+        while (next && (ESP_OP_LABEL == next->op)) {
+          next = next->link;
+        }
+        if (next && (ESP_OP_ASM_DATA == next->op)) {
+          addr = (addr + 3UL) & ~3UL;
+        }
+        c->addr = addr;
       } else {
         c->addr = addr;
         if (c->enc_sz) {

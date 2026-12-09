@@ -8,7 +8,8 @@
  ** Original Author: Kyle A. York
  ** Author: Matthew Schinkel, 2026
  ** Changes: opcode made opaque; PIC semantics split to
- **   libpic12/pic_asmcmd.c (registered semantics)
+ **   libpic12/pic_asmcmd.c (registered semantics); raw 32-bit commands
+ **   are kept out of the classic dump/use/flow hooks
  **
  ***********************************************************/
 #include <stdio.h>
@@ -42,6 +43,25 @@ boolean_t cmd_asm_op_is_cond_skip(cmd_asm_op_t op)
 
 static void cmd_asm_dump(cmd_t cmd, FILE *dst)
 {
+  /* The classic vocabulary and the 32-bit one must never be rendered by
+   * each other's table.  A raw command carries its source text in
+   * `data`; a goto carries the address value. */
+  if (CMD_ASM_KIND_RAW == cmd_asm_kind_get(cmd)) {
+    const uchar *text = cmd_asm_data_get(cmd);
+
+    fprintf(dst, "asm\t%s\n", text ? (const char *) text : "?");
+    return;
+  }
+  if (CMD_ASM_KIND_GOTO == cmd_asm_kind_get(cmd)) {
+    fprintf(dst, "asm\tgoto\t%s\n",
+        (LABEL_NONE != cmd_asm_lbl_get(cmd)) ? "<label>" : "<address>");
+    return;
+  }
+  if (CMD_ASM_KIND_DATA == cmd_asm_kind_get(cmd)) {
+    fprintf(dst, "asm\tdata\t%u byte(s)\n",
+        (unsigned) cmd_asm_data_sz_get(cmd));
+    return;
+  }
   if (cmd_asm_semantics && cmd_asm_semantics->dump) {
     cmd_asm_semantics->dump(cmd, dst);
   }
@@ -49,6 +69,9 @@ static void cmd_asm_dump(cmd_t cmd, FILE *dst)
 
 static void cmd_asm_assigned_use_set(cmd_t cmd)
 {
+  if (CMD_ASM_KIND_CLASSIC != cmd_asm_kind_get(cmd)) {
+    return;
+  }
   if (cmd_asm_semantics && cmd_asm_semantics->assigned_use_set) {
     cmd_asm_semantics->assigned_use_set(cmd);
   }
@@ -57,6 +80,9 @@ static void cmd_asm_assigned_use_set(cmd_t cmd)
 static cmd_successor_rc_t cmd_asm_successor_get(cmd_t cmd, size_t ix,
   cmd_t *dst)
 {
+  if (CMD_ASM_KIND_CLASSIC != cmd_asm_kind_get(cmd)) {
+    return CMD_SUCCESSOR_RC_IX_BAD;
+  }
   return (cmd_asm_semantics && cmd_asm_semantics->successor_get)
       ? cmd_asm_semantics->successor_get(cmd, ix, dst)
       : CMD_SUCCESSOR_RC_IX_BAD;
@@ -75,6 +101,7 @@ static cmd_t cmd_asm_dup(const cmd_t cmd)
   size_t    dsz;
   uchar    *src;
   uchar    *copy;
+  cmd_t     dup;
 
   dsz  = cmd_asm_data_sz_get(cmd);
   src  = cmd_asm_data_get(cmd);
@@ -85,12 +112,21 @@ static cmd_t cmd_asm_dup(const cmd_t cmd)
       memcpy(copy, src, dsz);
     }
   }
-  return cmd_asm_alloc(cmd_asm_op_get(cmd), cmd_asm_val_get(cmd),
+  dup = cmd_asm_alloc(cmd_asm_op_get(cmd), cmd_asm_val_get(cmd),
     cmd_asm_valofs_get(cmd),
     cmd_asm_opdst_get(cmd), cmd_asm_n_get(cmd), cmd_asm_lbl_get(cmd),
     cmd_asm_flag_get_all(cmd),
     copy ? dsz : 0,
     copy);
+  if (dup) {
+    cmd_asm_raw_t raw;
+
+    cmd_asm_kind_set(dup, cmd_asm_kind_get(cmd));
+    if (cmd_asm_raw_get(cmd, &raw)) {
+      cmd_asm_raw_set(dup, &raw);
+    }
+  }
+  return dup;
 }
 
 static void cmd_asm_label_remap(cmd_t cmd, const label_map_t *map)
@@ -160,7 +196,9 @@ cmd_t cmd_asm_alloc(cmd_asm_op_t op, value_t val, size_t valofs,
       ptr->u.op_asm.flags   = flags;
       ptr->u.op_asm.data_sz = 0;
       ptr->u.op_asm.data    = 0;
-      
+      ptr->u.op_asm.kind    = CMD_ASM_KIND_CLASSIC;
+      memset(&ptr->u.op_asm.raw, 0, sizeof(ptr->u.op_asm.raw));
+
       cmd_asm_val_set(cmd, val);
       cmd_asm_n_set(cmd, n);
       cmd_asm_lbl_set(cmd, lbl);
@@ -178,8 +216,17 @@ cmd_asm_op_t cmd_asm_op_get(const cmd_t cmd)
   if (CMD_TYPE_ASM == cmd_type_get(cmd)) {
     ptr = cmd_element_seek(cmd, BOOLEAN_FALSE);
   }
-  return (ptr) ? ptr->u.op_asm.op
-      : (cmd_asm_semantics ? cmd_asm_semantics->op_none : (cmd_asm_op_t) 0);
+  if (!ptr) {
+    return (cmd_asm_semantics) ? cmd_asm_semantics->op_none
+        : (cmd_asm_op_t) 0;
+  }
+  /* A raw/goto command's op belongs to the 32-bit back end; the shared
+   * optimizer's classic predicates must not interpret it. */
+  if (CMD_ASM_KIND_CLASSIC != ptr->u.op_asm.kind) {
+    return (cmd_asm_semantics) ? cmd_asm_semantics->op_none
+        : (cmd_asm_op_t) 0;
+  }
+  return ptr->u.op_asm.op;
 }
 
 value_t cmd_asm_val_get(const cmd_t cmd)
@@ -349,6 +396,58 @@ void   cmd_asm_data_set(cmd_t cmd, size_t sz, uchar *data)
       FREE(ptr->u.op_asm.data);
       ptr->u.op_asm.data_sz = sz;
       ptr->u.op_asm.data    = data;
+    }
+  }
+}
+
+cmd_asm_kind_t cmd_asm_kind_get(const cmd_t cmd)
+{
+  const struct cmd_ *ptr;
+
+  ptr = 0;
+  if (CMD_TYPE_ASM == cmd_type_get(cmd)) {
+    ptr = cmd_element_seek(cmd, BOOLEAN_FALSE);
+  }
+  return (ptr) ? ptr->u.op_asm.kind : CMD_ASM_KIND_CLASSIC;
+}
+
+void cmd_asm_kind_set(cmd_t cmd, cmd_asm_kind_t kind)
+{
+  assert(CMD_TYPE_ASM == cmd_type_get(cmd));
+  if (CMD_TYPE_ASM == cmd_type_get(cmd)) {
+    struct cmd_ *ptr;
+
+    ptr = cmd_element_seek(cmd, BOOLEAN_TRUE);
+    if (ptr) {
+      ptr->u.op_asm.kind = kind;
+    }
+  }
+}
+
+boolean_t cmd_asm_raw_get(const cmd_t cmd, cmd_asm_raw_t *raw)
+{
+  const struct cmd_ *ptr;
+
+  ptr = 0;
+  if (CMD_TYPE_ASM == cmd_type_get(cmd)) {
+    ptr = cmd_element_seek(cmd, BOOLEAN_FALSE);
+  }
+  if (!ptr || (CMD_ASM_KIND_RAW != ptr->u.op_asm.kind) || !raw) {
+    return BOOLEAN_FALSE;
+  }
+  *raw = ptr->u.op_asm.raw;
+  return BOOLEAN_TRUE;
+}
+
+void cmd_asm_raw_set(cmd_t cmd, const cmd_asm_raw_t *raw)
+{
+  assert(CMD_TYPE_ASM == cmd_type_get(cmd));
+  if ((CMD_TYPE_ASM == cmd_type_get(cmd)) && raw) {
+    struct cmd_ *ptr;
+
+    ptr = cmd_element_seek(cmd, BOOLEAN_TRUE);
+    if (ptr) {
+      ptr->u.op_asm.raw = *raw;
     }
   }
 }

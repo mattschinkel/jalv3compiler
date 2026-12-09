@@ -8,7 +8,8 @@
  ** Original Author: Kyle A. York
  ** Author: Matthew Schinkel, 2026
  ** Changes: opcode/opdst are the opaque cmd_asm types (cmd_asm.h) --
- **   no back-end header is included from libcore anymore
+ **   no back-end header is included from libcore anymore; the command
+ **   also carries the 32-bit raw instruction (kind/raw)
  **
  ************************************************************/
 #ifndef cmdasmd_h__
@@ -26,6 +27,8 @@ typedef struct cmd_asm_ {
   flag_t          flags;
   size_t          data_sz;
   uchar          *data;
+  cmd_asm_kind_t  kind;
+  cmd_asm_raw_t   raw;
 } cmd_asm_t;
 
 #endif /*cmdasmd_h__ */

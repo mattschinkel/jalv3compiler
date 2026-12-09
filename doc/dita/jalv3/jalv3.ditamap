@@ -124,6 +124,7 @@
 
   <chapter href="assembly.dita">
     <topicref href="available_opcodes.dita"/>
+    <topicref href="asm_32bit.dita"/>
 
     <topicref href="common_macros.dita"/>
 
