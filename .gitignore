@@ -92,5 +92,6 @@ bin/old_versions/**/jalv3*
 # partial output from an interrupted compile (.hex above does not match .part)
 *.hex.part
 
-# track the deferred-work list at the repo root
-!/TODOS.md
+# TODOS.md is a local scratch backlog, never tracked -- at the root or inside a
+# re-included directory.  No slash: matches at any depth, like AGENTS.md above.
+TODOS.md
