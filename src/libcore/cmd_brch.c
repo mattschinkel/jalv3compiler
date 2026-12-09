@@ -403,6 +403,13 @@ cmd_t cmd_branch_alloc(
     assert(dst == LABEL_NONE);
     assert(proc != VALUE_NONE);
   }
+  if (proc && (0 == proc_params)) {
+    /* The callee's member list indexes proc_params[] here and in the
+     * dump, remap and free paths; a command built without the actuals
+     * array would dereference NULL later.  Refuse it here, before there
+     * is anything to unwind. */
+    return CMD_NONE;
+  }
   cmd = cmd_alloc(CMD_TYPE_BRANCH, &cmd_br_vtbl);
   if (cmd) {
     struct cmd_ *ptr;
@@ -672,6 +679,29 @@ void cmd_brproc_param_set(cmd_t cmd, size_t ix, value_t val)
     value_lock(val);
     value_release(old_val);
   }
+}
+
+void cmd_brparam_remove(cmd_t cmd, size_t ix)
+{
+  value_t *params;
+  size_t   ct;
+  size_t   ii;
+
+  if (CMD_TYPE_BRANCH != cmd_type_get(cmd)) {
+    return;
+  }
+  params = cmd_brproc_params_get(cmd);
+  ct     = cmd_brproc_param_ct_get(cmd);
+  if (!params || (ix >= ct)) {
+    return;
+  }
+  if (params[ix]) {
+    value_release(params[ix]);
+  }
+  for (ii = ix; (ii + 1) < ct; ii++) {
+    params[ii] = params[ii + 1];
+  }
+  params[ct - 1] = VALUE_NONE;
 }
 
 value_t cmd_brproc_param_get(const cmd_t cmd, size_t ix)

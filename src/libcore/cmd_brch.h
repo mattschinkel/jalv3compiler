@@ -94,6 +94,9 @@ size_t        cmd_brproc_param_ct_get(const cmd_t cmd);
 
 value_t       cmd_brproc_param_get(const cmd_t cmd, size_t n);
 void          cmd_brproc_param_set(cmd_t cmd, size_t n, value_t val);
+/* release actual n and shift the tail left; the count is def-derived, so
+ * call this before the callee's def member is removed */
+void          cmd_brparam_remove(cmd_t cmd, size_t n);
 
 /* U3: the call's open-array pair list.  A pair is added at most once per
  * (actual, formal); `cmd_brpair_add` returns BOOLEAN_FALSE on ENOMEM (the

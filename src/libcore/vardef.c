@@ -303,6 +303,31 @@ variable_def_member_t variable_def_member_alloc(const char *tag,
 }
 
 
+void variable_def_member_remove(variable_def_t def, size_t ix)
+{
+  variable_def_member_t prev;
+  variable_def_member_t mbr;
+  size_t                ii;
+
+  if (!def) {
+    return;
+  }
+  prev = 0;
+  for (mbr = def->members, ii = 0; mbr;
+       ii++, mbr = mbr->link) {
+    if (ii == ix) {
+      if (prev) {
+        prev->link = mbr->link;
+      } else {
+        def->members = mbr->link;
+      }
+      FREE(mbr);   /* tag is inline in the member allocation */
+      return;
+    }
+    prev = mbr;
+  }
+}
+
 variable_def_member_t variable_def_member_link_get(
   const variable_def_member_t mbr)
 {

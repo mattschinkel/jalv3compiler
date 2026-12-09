@@ -20,6 +20,7 @@
 #include <string.h>
 #include <math.h>
 
+#include "../libcore/pf_alias.h"
 #include "../libcore/pf_proc.h"
 #include "../libcore/pf_expr.h"
 #include "../libcore/pf_op.h"
@@ -385,10 +386,10 @@ void pic_features_report(void)
 {
   printf("JALV2 feature switches (environment; a program's pragma overrides "
       "the fat width per compile):\n");
-  printf("  fat pointers      : %s  (JALV2_FAT_POINTERS; default on)\n",
-      pic_env_on_default("JALV2_FAT_POINTERS", BOOLEAN_TRUE) ? "on" : "off");
+  printf("  fat pointers      : on  (always; JALV2_FAT_POINTERS is retired)\n");
   printf("  fat force (test)  : %s  (JALV2_FAT_FORCE)\n",
       pic_env_on("JALV2_FAT_FORCE") ? "on" : "off");
+  pic_fat_switch_check(0);   /* warn/error text for a build that still sets it */
   {
     const char *ptr3;
 
@@ -398,12 +399,16 @@ void pic_features_report(void)
           pic_env_on_default("JALV2_FAT_PTR3", BOOLEAN_TRUE)
             ? "3-byte" : "2-byte");
     } else {
-      printf("  14H pointer width : default (3-byte when the engine is on; "
-          "JALV2_FAT_PTR3 overrides)\n");
+      printf("  14H pointer width : default 3-byte "
+          "(JALV2_FAT_PTR3 overrides; `pragma target fat_pointers 2byte` "
+          "per program)\n");
     }
   }
   printf("  layout trials     : %s  (JALV2_NO_LAYOUT_TRIALS disables)\n",
       pic_env_on("JALV2_NO_LAYOUT_TRIALS") ? "off" : "on");
+  printf("  RP exit clears    : %s  (JALV2_RP_CALL_CLEAR=0 disables; "
+      "classic 14-bit)\n",
+      pic_env_on_default("JALV2_RP_CALL_CLEAR", BOOLEAN_TRUE) ? "on" : "off");
   printf("  access recorder   : %s  (JALV2_ACCESS_RECORD)\n",
       pic_env_on("JALV2_ACCESS_RECORD") ? "on" : "off");
   printf("  access audit      : %s  (JALV2_ACCESS_AUDIT)\n",
@@ -501,13 +506,13 @@ static void pic_access_plan_compute(pfile_t *pf, const value_t val,
   variable_t     var;
   variable_def_t def;
 
+  (void) pf;   /* the engine is no longer a plan input */
   aop = pic_value_is_array_of_pointers(val);
   slot_const_ofs = ((VALUE_NONE == value_baseofs_get(val))
       || value_is_const(value_baseofs_get(val)))
     ? BOOLEAN_TRUE : BOOLEAN_FALSE;
   var = value_variable_get(val);
   pic_access_plan_fill_var(var, plan);
-  plan->fat_engine = pic_fat_pointers_enabled(pf);
   plan->aop = aop;
   plan->indirect = value_is_indirect(val);
   /* G3: the slot's POINTEE type.  An ARRAY pointee keeps the walked-bind
@@ -521,7 +526,7 @@ static void pic_access_plan_compute(pfile_t *pf, const value_t val,
    * carries the answer and the recipe table dispatches on it. */
   fat = BOOLEAN_FALSE;
   if (!aop && (VARIABLE_NONE != var) && (0 != var)
-      && pic_fat_pointers_enabled(pf) && (0 != pic_fat_object_ct())) {
+      && (0 != pic_fat_object_ct())) {
     def = variable_def_get(var);
     fat = ((0 != def)
         && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(def)))
@@ -540,8 +545,7 @@ static void pic_access_plan_compute(pfile_t *pf, const value_t val,
      * ARRAY-pointee slot now holds the ordinary fat pointer VALUE too (the
      * slot stores id + object-relative offset), so it classifies the same
      * way under the engine. */
-    plan->kind = (pic_fat_pointers_enabled(pf)
-        && (0 != pic_fat_object_ct()) && slot_const_ofs)
+    plan->kind = ((0 != pic_fat_object_ct()) && slot_const_ofs)
       ? PIC_ACCESS_FAT : PIC_ACCESS_RESOLVE;
   } else if (fat) {
     /* a fat deref overrides the staging: the tag decides at run time */
@@ -640,7 +644,6 @@ void pic_access_plan_fill_var_at(pfile_t *pf, const char *site,
 {
   if (!pic_access_var_load(var, plan)) {
     pic_access_plan_fill_var(var, plan);
-    plan->fat_engine = pic_fat_pointers_enabled(pf);
     pic_access_var_store(pf, var, plan);
   }
   if (pic_access_record_on()) {
@@ -901,11 +904,10 @@ void pic_fat_deref_recipe(pfile_t *pf, const pic_access_plan_t *plan,
 }
 
 /* WHEREIS of a pointer SLOT at a runtime index reads the slot's stored
- * pointer value.  Under the fat engine that value is tagged (id + object-
- * relative offset), not an address; the const-index form and the engine-off
- * path both report the PHYSICAL address, so the runtime form must resolve
- * the tag through the shared segment walk before the caller copies the
- * bytes.
+ * pointer value.  That value is tagged (id + object-relative offset), not an
+ * address; the const-index form reports the PHYSICAL address, so the runtime
+ * form must resolve the tag through the shared segment walk before the
+ * caller copies the bytes.
  *
  * Called with the walk register pointing at the stored pointer; leaves it
  * pointing at the scratch holding the resolved address (top byte zero), so
@@ -1179,11 +1181,13 @@ void pic_indirect_setup(pfile_t *pf, value_t val, size_t offset)
   baseofs_folded = VALUE_NONE;
   if (pic_value_slot_pointee_split(val)
       && (PIC_ACCESS_FAT != plan.kind)) {
-    /* S3 gate-off re-fold: the classic physical-address path reads baseofs
-     * only, so fold the pointee subscript back in for a non-FAT access.
-     * baseofs2 is the front-end value (const or already-placed temp); a
-     * NEW runtime sum here would have no placement, so reuse it directly
-     * (slot 0 contributes nothing) or const-fold the two constants. */
+    /* S3 re-fold: a non-FAT access reads baseofs only, so fold the pointee
+     * subscript back in.  This is still reachable with the engine on (a slot
+     * with no registered object or a runtime slot offset classifies RESOLVE,
+     * not FAT).  baseofs2 is the front-end value (const or already-placed
+     * temp); a NEW runtime sum here would have no placement, so reuse it
+     * directly (slot 0 contributes nothing) or const-fold the two
+     * constants. */
     value_t bo2;
 
     bo2 = value_baseofs2_get(val);
@@ -1245,13 +1249,11 @@ void pic_indirect_setup(pfile_t *pf, value_t val, size_t offset)
            ? PIC_OPCODE_IRP_SET : PIC_OPCODE_IRP_CLR);
       }
     }
-    /* WHEREIS of a runtime slot reports the slot's stored pointer; under
-     * the fat engine that is a tagged (id, offset) value, so resolve it to
-     * the PHYSICAL address the const-index form and the engine-off path
-     * report.  Leaves the walk register at the resolved bytes. */
-    if (pic_fat_pointers_enabled(pf)) {
-      pic_fat_whereis_resolve_emit(pf);
-    }
+    /* WHEREIS of a runtime slot reports the slot's stored pointer; that is
+     * a tagged (id, offset) value, so resolve it to the PHYSICAL address the
+     * const-index form reports.  Leaves the walk register at the resolved
+     * bytes. */
+    pic_fat_whereis_resolve_emit(pf);
     value_release(fsr);
     if (baseofs_folded) {
       value_release(baseofs_folded);

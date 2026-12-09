@@ -1,0 +1,34 @@
+-- ------------------------------------------------------
+-- JALv3 regression test (sims suite)
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: 3.0a1
+-- ------------------------------------------------------
+-- qword equality materialized into a destination (walg bool finish).
+-- Equal operands must yield 1 and differing operands 0, on both EQ and NE.
+-- On the pre-fix compiler (before 63a8eee) EQ is inverted: equal yields 0
+-- and differing yields 1, while NE stays correct.
+-- @sim_validate begin
+-- machine: esp32
+-- duration_s: 20.0
+-- expect byte v__check_step 1
+-- expect dword_le v__we_eq 1
+-- expect dword_le v__we_ne 0
+-- expect dword_le v__we_eq_diff 0
+-- expect dword_le v__we_ne_diff 1
+-- @sim_validate end
+
+include regression_esp32_device
+include regression_esp32
+
+var volatile qword _we_a = 0x123456789ABCDEF0
+var volatile qword _we_b = 0x123456789ABCDEF0
+var volatile dword _we_eq = 0xDEADBEEF
+var volatile dword _we_ne = 0xDEADBEEF
+var volatile dword _we_eq_diff = 0xDEADBEEF
+var volatile dword _we_ne_diff = 0xDEADBEEF
+
+_we_eq = _we_a == _we_b
+_we_ne = _we_a != _we_b
+_we_eq_diff = _we_a == 0x9
+_we_ne_diff = _we_a != 0x9
+regression_checkpoint()

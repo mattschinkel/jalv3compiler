@@ -72,6 +72,10 @@ result_t              variable_def_member_insert(variable_def_t def,
 result_t              variable_def_member_add(variable_def_t def,
                          const char *tag, const variable_def_t mdef,
                          variable_ct_t ct);
+/* unlink and free one member (the tag lives inside the member allocation);
+ * the member's def is borrowed, not released */
+void                  variable_def_member_remove(variable_def_t def,
+                         size_t ix);
 
 /*
  * For a data pointer whose pointee is a single scalar (not already an array),

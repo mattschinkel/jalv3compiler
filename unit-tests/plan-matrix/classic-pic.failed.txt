@@ -39,11 +39,14 @@ sims/gpsim/16f887_gpsim_byref_at_overlay.jal
 sims/gpsim/16f887_gpsim_byref_at_subscript.jal
 sims/gpsim/16f887_gpsim_byref_big_rw.jal
 sims/gpsim/16f887_gpsim_byref_is_full_set.jal
+sims/gpsim/16f887_gpsim_byref_pointer_view.jal
 sims/gpsim/16f887_gpsim_byref_ptr_wide.jal
 sims/gpsim/16f887_gpsim_byref_scalar_rw.jal
 sims/gpsim/16f887_gpsim_byref_small_rw.jal
+sims/gpsim/16f887_gpsim_byref_subscript_actual.jal
 sims/gpsim/16f887_gpsim_byref_tag_scalar.jal
 sims/gpsim/16f887_gpsim_byref_wordarray_read.jal
+sims/gpsim/16f887_gpsim_indirect_clear.jal
 sims/gpsim/16f887_gpsim_isr_chunk_walk.jal
 sims/gpsim/16f887_gpsim_openarray_big_rw.jal
 sims/gpsim/16f887_gpsim_pin_alias.jal
@@ -153,6 +156,8 @@ sims/gpsim/18f4620_gpsim_front_ir_whole_assign.jal
 sims/gpsim/18f4620_gpsim_github36_runtime_index.jal
 sims/gpsim/18f4620_gpsim_movlb_layout_trials.jal
 sims/gpsim/18f4620_gpsim_numchain_diag.jal
+sims/gpsim/18f4620_gpsim_openarray_24_formals.jal
+sims/gpsim/18f4620_gpsim_openarray_31_formals.jal
 sims/gpsim/18f4620_gpsim_openarray_out.jal
 sims/gpsim/18f4620_gpsim_openarray_pointer_actual.jal
 sims/gpsim/18f4620_gpsim_optional_params.jal

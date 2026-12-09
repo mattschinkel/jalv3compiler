@@ -18,7 +18,7 @@
 -- ------------------------------------------------------
 
 include regression_esp32_device
-include regression
+include regression_esp32
 
 pragma target string_heap_size 96
 pragma string index byte

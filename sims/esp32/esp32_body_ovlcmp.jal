@@ -13,7 +13,7 @@
 -- @sim_validate end
 
 include regression_esp32_device
-include regression
+include regression_esp32
 
 var float f1 = 0.5
 var float f2 = 0.5

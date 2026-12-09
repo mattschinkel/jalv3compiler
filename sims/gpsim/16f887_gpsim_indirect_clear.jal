@@ -1,0 +1,47 @@
+-- ------------------------------------------------------
+-- Title: 16F887 gpsim witness: INDIRECT/FRAME clearing (E1)
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    A pseudo-variable device (`dev_a'put`) is called directly and its
+--    address is passed once.  With JALV2_ALIAS_DROPARG=1 the dead actual
+--    is dropped and E1 clears the accessor's INDIRECT/auto-FRAME; the
+--    direct calls then use the direct protocol and must still write the
+--    caller's `b` (the address-take itself is gone).
+--
+-- @gpsim_validate begin
+-- steps: 60000
+-- frequency_hz: auto
+-- expect byte v__check_step 3
+-- expect byte v_b 0x09
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte b
+
+procedure dev_a'put(byte in x) is
+   b = x
+end procedure
+
+procedure call_it(volatile byte out device) is
+   device = 2
+end procedure
+
+dev_a = 7
+if b == 7 then
+   regression_checkpoint()
+end if
+
+call_it(dev_a)
+if b == 2 then
+   regression_checkpoint()
+end if
+
+dev_a = 9
+if b == 9 then
+   regression_checkpoint()
+end if

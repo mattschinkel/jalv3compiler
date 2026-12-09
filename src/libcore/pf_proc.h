@@ -69,6 +69,11 @@ variable_def_t pfile_proc_return_def_get(const pfile_proc_t *proc);
 
 size_t         pfile_proc_param_ct_get(const pfile_proc_t *proc);
 value_t        pfile_proc_param_get(const pfile_proc_t *proc, size_t n);
+/* drop parameter n (n >= 1): the def member is removed by the caller, then
+ * this releases/shifts proc->params.  The formal's block variable (and its
+ * data area) always stays in place: releasing it double-freed the block in
+ * the corpus and perturbed the first-fit layout of everything else. */
+void           pfile_proc_param_remove(pfile_proc_t *proc, size_t n);
 
 result_t       pfile_proc_define(pfile_proc_t *proc, variable_def_t def,
     pfile_t *pf);

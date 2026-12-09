@@ -963,6 +963,32 @@ value_t pfile_proc_param_get(const pfile_proc_t *proc, size_t n)
     : VALUE_NONE;
 }
 
+void pfile_proc_param_remove(pfile_proc_t *proc, size_t n)
+{
+  value_t val;
+  size_t  ii;
+
+  if (!proc || !proc->params || (n < 1) || (n >= proc->param_ct)) {
+    return;
+  }
+  val = proc->params[n];
+  /* The formal's storage is deliberately kept: dropping the argument from
+   * the signature is the code-size win, while the block variable holds the
+   * data area and the first-fit placement of every other variable
+   * constant, so the call-site staging is removed without re-banking the
+   * survivors.  Releasing the block here was the source of the corpus
+   * double-frees and the four layout regressions, so the release path is
+   * gone rather than merely unused. */
+  if (val) {
+    value_release(val);
+  }
+  for (ii = n; (ii + 1) < proc->param_ct; ii++) {
+    proc->params[ii] = proc->params[ii + 1];
+  }
+  proc->params[proc->param_ct - 1] = VALUE_NONE;
+  proc->param_ct--;
+}
+
 
 void pfile_proc_frame_sz_calc(pfile_proc_t *proc)
 {

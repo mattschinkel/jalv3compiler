@@ -4327,8 +4327,22 @@ void pfile_cmd_dump(pfile_t *pf, const char *prog_name,
   if (pfile_flag_test(pf, PFILE_FLAG_DEBUG_COMPILER)) {
     pfile_flags_write(pf);
   }
+  /* Devirtualization rewrites p-code, so it must run before codegen.
+   * With JALV2_ALIAS_DEVIRT off and the dump off, nothing is built. */
+  if (pfile_alias_devirt_enabled() || pfile_alias_droparg_enabled()
+      || pfile_alias_dump_enabled()) {
+    pfile_alias_devirt_build(pf);
+  }
   if (pfile_flag_test(pf, PFILE_FLAG_DEBUG_CODEGEN)) {
     pf->vectors->pf_cmd_generate(pf, pf->cmd_head);
+  }
+  /* The CALL actual/formal pairs are attached by codegen (they drive the
+   * argument marshalling), so the pair-based points-to dump runs after
+   * it.  Diagnostics only. */
+  if (pfile_alias_dump_enabled()) {
+    pfile_alias_points_to_build(pf);
+    pfile_alias_points_to_dump(pf, stderr);
+    pfile_alias_devirt_dump(pf, stderr);
   }
   pfile_log(pf, PFILE_LOG_INFO, PFILE_MSG_DUMPING_RESULT);
   /* dump all of the variables */
