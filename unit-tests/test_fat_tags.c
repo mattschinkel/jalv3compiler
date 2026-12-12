@@ -4,9 +4,8 @@
 #include "pic_fat.h"
 
 /* A LINEAR file address must never read as a tag: tag 0 is "legacy linear".
- * F0b (2026-11-08): the 14H tag moved from byte 1 bits 4..6 to bits 5..6
- * because every PIC_14H device in the library places data up to 0x196F, so
- * byte 1 reaches 0x10 from 0x1000 on and bit 4 is a real address bit. */
+ * On 14H the tag lives in byte 2 of the 3-byte pointer, so a linear address
+ * can never collide with it. */
 static void linear_range_ok(pic_fat_target_t t, unsigned long lo,
     unsigned long hi)
 {
@@ -108,7 +107,6 @@ static void f1_offset_field(void)
 {
   static const struct f1_case cases[] = {
     { PIC_FAT_TARGET_CLASSIC, 0x01EFUL, 5 },
-    { PIC_FAT_TARGET_14H,     0x196FUL, 2 },
     { PIC_FAT_TARGET_14H3,    0x196FUL, 2 },
     { PIC_FAT_TARGET_18,      0x0FFFUL, 9 }
   };
@@ -135,7 +133,6 @@ static void f1_add_keeps_tag(void)
 {
   static const struct f1_case cases[] = {
     { PIC_FAT_TARGET_CLASSIC, 0x01EFUL, 5 },
-    { PIC_FAT_TARGET_14H,     0x196FUL, 2 },
     { PIC_FAT_TARGET_14H3,    0x196FUL, 2 },
     { PIC_FAT_TARGET_18,      0x0FFFUL, 9 }
   };
@@ -206,7 +203,6 @@ static void f1_compare_is_tag_first(void)
   };
   static const struct f1_case cases[] = {
     { PIC_FAT_TARGET_CLASSIC, 0x01EFUL, 5 },
-    { PIC_FAT_TARGET_14H,     0x196FUL, 2 },
     { PIC_FAT_TARGET_14H3,    0x196FUL, 2 },
     { PIC_FAT_TARGET_18,      0x0FFFUL, 9 }
   };
@@ -258,7 +254,7 @@ int main(void)
 {
   unsigned char p18[3];
   unsigned char p14[2];
-  unsigned char p14h[2];
+  unsigned char p14h[3];
   unsigned char pflat[4];
   unsigned      i;
 
@@ -289,33 +285,34 @@ int main(void)
     assert(p14[0] == 0xAA);
   }
 
-  /* 14H: 2 bytes, tag in byte 1 bits 5..6 (3 ids), bits 0..4 + bit 7 kept */
-  assert(PIC_FAT_TAG_MAX(PIC_FAT_TARGET_14H) == 3);
-  assert(PIC_FAT_TAG_SHIFT(PIC_FAT_TARGET_14H) == 5);
-  assert(PIC_FAT_TAG_BITS(PIC_FAT_TARGET_14H) == 2);
+  /* 14H: 3 bytes, tag in byte 2 bits 0..6 (127 ids), ROM = bit 7 */
+  assert(PIC_FAT_TAG_MAX(PIC_FAT_TARGET_14H3) == 127);
+  assert(PIC_FAT_TAG_SHIFT(PIC_FAT_TARGET_14H3) == 0);
+  assert(PIC_FAT_TAG_BITS(PIC_FAT_TARGET_14H3) == 7);
   p14h[0] = 0x55;
-  p14h[1] = 0x9F;
-  for (i = 0; i <= 3; i++) {
-    PIC_FAT_TAG_SET(PIC_FAT_TARGET_14H, p14h, i);
-    assert(PIC_FAT_TAG_GET(PIC_FAT_TARGET_14H, p14h) == i);
-    assert((p14h[1] & 0x1F) == 0x1F);
-    assert(PIC_FAT_IS_ROM(PIC_FAT_TARGET_14H, p14h) == 1);
+  p14h[1] = 0xAA;
+  p14h[2] = 0x80;
+  for (i = 0; i <= 127; i++) {
+    PIC_FAT_TAG_SET(PIC_FAT_TARGET_14H3, p14h, i);
+    assert(PIC_FAT_TAG_GET(PIC_FAT_TARGET_14H3, p14h) == i);
+    assert(PIC_FAT_IS_ROM(PIC_FAT_TARGET_14H3, p14h) == 1);
     assert(p14h[0] == 0x55);
+    assert(p14h[1] == 0xAA);
   }
 
-  /* the largest 14H object-relative offset (the whole data space) still fits
-   * under the tag field: 0x0FEF is bits 0..11, the tag starts at bit 13 */
+  /* the largest 14H object-relative offset fills the low two bytes and never
+   * reaches the tag byte */
   p14h[0] = 0xEF;
-  p14h[1] = 0x0F;
-  PIC_FAT_TAG_SET(PIC_FAT_TARGET_14H, p14h, 3);
-  assert(PIC_FAT_TAG_GET(PIC_FAT_TARGET_14H, p14h) == 3);
+  p14h[1] = 0x19;
+  PIC_FAT_TAG_SET(PIC_FAT_TARGET_14H3, p14h, 3);
+  assert(PIC_FAT_TAG_GET(PIC_FAT_TARGET_14H3, p14h) == 3);
   assert(p14h[0] == 0xEF);
-  assert((p14h[1] & 0x1F) == 0x0F);
+  assert(p14h[1] == 0x19);
 
   /* F0b witness: no real linear address on any core reads as a fat id.
    * Ranges are the full data space of the library's device files. */
   linear_range_ok(PIC_FAT_TARGET_CLASSIC, 0x0020UL, 0x01EFUL);
-  linear_range_ok(PIC_FAT_TARGET_14H,     0x0020UL, 0x196FUL);
+  linear_range_ok(PIC_FAT_TARGET_14H3,    0x0020UL, 0x196FUL);
   linear_range_ok(PIC_FAT_TARGET_18,      0x0020UL, 0x36FFUL);
 
   /* flat: no tag bits -- a set is a no-op */

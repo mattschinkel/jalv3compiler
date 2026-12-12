@@ -384,26 +384,11 @@ boolean_t pic_env_on(const char *name)
 
 void pic_features_report(void)
 {
-  printf("JALV2 feature switches (environment; a program's pragma overrides "
-      "the fat width per compile):\n");
+  printf("JALV2 feature switches (environment):\n");
   printf("  fat pointers      : on  (always; JALV2_FAT_POINTERS is retired)\n");
   printf("  fat force (test)  : %s  (JALV2_FAT_FORCE)\n",
       pic_env_on("JALV2_FAT_FORCE") ? "on" : "off");
   pic_fat_switch_check(0);   /* warn/error text for a build that still sets it */
-  {
-    const char *ptr3;
-
-    ptr3 = getenv("JALV2_FAT_PTR3");
-    if (ptr3 && *ptr3) {
-      printf("  14H pointer width : %s  (JALV2_FAT_PTR3 override)\n",
-          pic_env_on_default("JALV2_FAT_PTR3", BOOLEAN_TRUE)
-            ? "3-byte" : "2-byte");
-    } else {
-      printf("  14H pointer width : default 3-byte "
-          "(JALV2_FAT_PTR3 overrides; `pragma target fat_pointers 2byte` "
-          "per program)\n");
-    }
-  }
   printf("  layout trials     : %s  (JALV2_NO_LAYOUT_TRIALS disables)\n",
       pic_env_on("JALV2_NO_LAYOUT_TRIALS") ? "off" : "on");
   printf("  RP exit clears    : %s  (JALV2_RP_CALL_CLEAR=0 disables; "

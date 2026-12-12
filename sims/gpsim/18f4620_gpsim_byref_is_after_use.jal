@@ -5,7 +5,7 @@
 --
 -- Description:
 --   The hidden byref tag folds when every call site passes one type.  The
---   `_is_array()` predicate may appear AFTER a use of the formal; the folded
+--   `_is_array(a)` predicate may appear AFTER a use of the formal; the folded
 --   relation must still branch on its own constant bit, not on the STATUS<Z>
 --   left by the prior read.  Pre-fix, a zero first byte made the predicate
 --   take the else branch (out=0xAA); post-fix it takes the then branch and
@@ -27,7 +27,7 @@ var volatile byte out
 procedure sink(byref in a[]) is
    var byte x
    x = a[0]
-   if _is_array() then
+   if _is_array(a) then
       out = x
    else
       out = 0xAA

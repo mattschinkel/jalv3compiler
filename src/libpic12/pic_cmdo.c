@@ -516,7 +516,7 @@ void pic_cmd_optimize(pfile_t *pf, cmd_t *cmd_head)
   /* The tag fold above can leave `K == N` relations; let the generic
    * constant-branch pass turn each into an unconditional/deleted branch and
    * drop the dead operator.  The bit-level pass first propagates a folded
-   * `_is_*` through a `&'/`|' consumer (e.g. `_is_array() & cond`), which
+   * `_is_*` through a `&'/`|' consumer (e.g. `_is_array(a) & cond`), which
    * the direct relation+branch pass cannot see.  The strip below is the
    * fallback for any case neither can take. */
   {

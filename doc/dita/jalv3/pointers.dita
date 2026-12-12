@@ -6,10 +6,10 @@
 
   <body>
     <p>A pointer is a variable that holds the address of another object: a
-    variable, an array, an array element, a constant, or a pseudo-variable.
-    Pointers are new in JALv3 and are supported on every target. Every pointer
-    declaration names the type of the object it may point at, the <i>pointee
-    contract</i>.</p>
+    variable, an array, an array element, a constant array, or a
+    pseudo-variable. Pointers are new in JALv3 and are supported on every
+    target. Every pointer declaration names the type of the object it may
+    point at, the <i>pointee contract</i>.</p>
 
     <section>
       <title>Declaring a pointer</title>
@@ -21,14 +21,9 @@ VAR POINTER cp AS CONST BYTE       -- points at a read-only byte
 VAR POINTER ap AS VAR BYTE[5]      -- points at one five-byte array
 VAR POINTER slots[3] AS VAR BYTE   -- three pointer slots</codeblock>
 
-      <p>The older spellings are also accepted:</p>
-
-      <codeblock>VAR POINTER VAR BYTE p
-VAR POINTER CONST BYTE cp
-VAR POINTER p(AS VAR BYTE)</codeblock>
-
-      <p>A pointer occupies 2 bytes on the classic PIC cores, 3 bytes on
-      PIC18, and 4 bytes on PIC32 and ESP32.</p>
+      <p>A pointer occupies 2 bytes on the classic 12- and 14-bit cores, 3
+      bytes on the 14-bit hybrid cores and on PIC18, and 4 bytes on PIC32 and
+      ESP32.</p>
     </section>
 
     <section>
@@ -45,7 +40,7 @@ p IS value          -- p now points at value</codeblock>
       <p>The target must have the same signature as the pointee: a scalar
       pointee (<codeph>AS VAR BYTE</codeph>) takes a variable of that type, an
       element of it, or a scalar pseudo-variable; a pointer-to-array takes an
-      array of that shape; a STRING pointee takes a dynamic or fixed string. A
+      array of that shape; a STRING pointee takes a dynamic string. A
       scalar pointee is never bound to a whole array or to a dynamic string: a
       dynamic string is a handle into the heap, so a <codeph>VAR BYTE</codeph>
       pointer cannot address its characters -- use <codeph>str[i]</codeph> or
@@ -57,7 +52,7 @@ p IS value          -- p now points at value</codeblock>
       <codeblock>VAR BYTE arr[4]
 VAR POINTER whole AS VAR BYTE[4]
 VAR POINTER element AS VAR BYTE
-VAR POINTER other AS VAR BYTE
+VAR POINTER other AS VAR BYTE[4]
 
 whole IS arr        -- the array
 element IS arr[2]   -- one element
@@ -126,13 +121,14 @@ p IS sensor
 copy = p            -- calls sensor'GET
 p = 5               -- calls sensor'PUT</codeblock>
 
-      <p>Pseudo-variable bindings live on scalar pointer variables. They
-      cannot be stored in pointer-slot array elements or record members, and
-      a pointer bound to a pseudo-variable cannot be copied with q = p (the
-      store-through form drops the accessor link); read the value into an
-      ordinary variable first. A pseudo-variable binding is also not carried
-      through procedure parameters: a pointer formal receives the address
-      only.</p>
+      <p>The binding is not part of the pointer value; it is carried beside
+      it. Copying the pointer with q IS p keeps the address but drops the
+      accessor link, so a write through q goes straight to the pointee
+      instead of through the 'put routine; read the value into an ordinary
+      variable first. Pointer-slot array elements carry their own links, but
+      record members cannot be pointers. A pseudo-variable binding is also
+      not carried through procedure parameters: a pointer formal receives the
+      address only.</p>
     </section>
 
     <section>
@@ -143,7 +139,6 @@ p = 5               -- calls sensor'PUT</codeblock>
       string it refers to:</p>
 
       <codeblock>pragma target string_heap_size 128
-INCLUDE strings_dynamic
 VAR STRING text
 VAR POINTER p AS VAR STRING
 
@@ -169,13 +164,14 @@ slots[1] IS b
 value = slots[1]    -- 0
 slots[k] IS b       -- rebind slot k at run time</codeblock>
 
-      <p>WHEREIS returns the address a pointer targets, or zero when the
-      pointer is unbound. It accepts a pointer variable or an indexed
-      slot:</p>
+      <p>WHEREIS returns the address of its operand. For a pointer variable
+      or an indexed slot it is the address the pointer targets, or zero when
+      the pointer is unbound; for an ordinary variable or array element it is
+      that object's own address. A constant cannot be the operand.</p>
 
       <codeblock>VAR DWORD addr
-addr = WHEREIS(slots[0])
-addr = WHEREIS(a)</codeblock>
+addr = WHEREIS(slots[0])   -- the address slot 0 targets
+addr = WHEREIS(a)          -- the address of a</codeblock>
     </section>
 
     <section>
@@ -183,9 +179,11 @@ addr = WHEREIS(a)</codeblock>
 
       <p>The compiler tracks whether each pointer has been bound and rejects
       reads, writes, subscripts, and self-binds of an unbound pointer. A
-      pointer slot that has never been bound contains zero; indirect access
-      through such a slot is refused at run time instead of reading address
-      zero.</p>
+      constant index into a slot that was never bound is a compile-time
+      error. A runtime index is checked at run time: a slot holding zero is
+      refused instead of reading address zero. The declaration does not
+      initialize the slots, so bind every slot you read, or clear RAM
+      (<codeph>pragma clear</codeph>) first.</p>
     </section>
   </body>
 </topic>

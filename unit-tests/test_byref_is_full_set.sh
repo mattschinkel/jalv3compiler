@@ -44,15 +44,15 @@ include 18f4620
 var volatile byte out
 procedure sink(byref in a[]) is
    var qword v at a
-   if _is_qword() then
+   if _is_qword(a) then
       out = byte(v)
    else
       out = 0
    end if
-   if _is_oword() then
+   if _is_oword(a) then
       out = 0xEE
    end if
-   if _is_qword_array() then
+   if _is_qword_array(a) then
       out = 0xDD
    end if
 end procedure
@@ -66,12 +66,12 @@ cat > "$WORK/float/probe.jal" <<'JAL'
 include 18f4620
 var volatile byte out
 procedure sink(byref in a[]) is
-   if _is_float() then
+   if _is_float(a) then
       out = 1
    else
       out = 2
    end if
-   if _is_dword() then
+   if _is_dword(a) then
       out = 3
    end if
 end procedure
@@ -87,13 +87,13 @@ var volatile byte out
 procedure sink(byref in a[]) is
    var byte k
    k = 0
-   if _is_qword() then
+   if _is_qword(a) then
       k = k | 0x01
    end if
-   if _is_qword_array() then
+   if _is_qword_array(a) then
       k = k | 0x02
    end if
-   if _is_oword() then
+   if _is_oword(a) then
       k = k | 0x04
    end if
    out = k

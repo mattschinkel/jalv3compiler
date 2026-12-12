@@ -8,12 +8,14 @@
     <p>Syntax:</p>
 
     <codeblock>          PROCEDURE <i>identifier</i> [ '(' [VOLATILE] type { IN | OUT |
-            IN OUT } <i>identifier</i>2 [',' ...] ')' IS
+            IN OUT } <i>identifier</i>2 [ AT <i>var</i> [ ':' <i>bit</i> ] ]
+            [',' ...] ')' IS
              <i>statement_block</i>
           END PROCEDURE</codeblock>
 
     <codeblock>          FUNCTION <i>identifier</i> [ '(' [VOLATILE] type { IN | OUT | IN OUT }
-            <i>identifier</i>2 [',' ...] ')' RETURN type IS
+            <i>identifier</i>2 [ AT <i>var</i> [ ':' <i>bit</i> ] ]
+            [',' ...] ')' RETURN type IS
              <i>statement_block</i>
           END FUNCTION</codeblock>
 
@@ -70,6 +72,28 @@
     only two or three bytes, and (2) any sized array can be passed in. This is
     generally far more useful, and far less wasteful. The operator COUNT can
     be used to determine the size of the array passed in.</p>
+
+    <section>
+      <title>Formal aliases: AT</title>
+
+      <p>A formal may name the variable that holds it, optionally with a bit
+      offset, using the same AT clause a variable declaration takes. The
+      formal is then not given private storage: a call stores the actual's
+      value straight into that variable (bit), and the body reads it
+      there.</p>
+
+      <codeblock>PROCEDURE pin_A0'PUT(BIT IN x AT PORTA_shadow_ : 0) IS
+   PORTA_ = PORTA_shadow_
+END PROCEDURE
+
+pin_A0 = TRUE          -- stores TRUE into bit 0 of PORTA_shadow_</codeblock>
+
+      <p>The master must be a variable that is already declared, and the
+      formal's type must match it; a bit offset is allowed for a BIT formal.
+      IN, OUT, and IN OUT formals may all carry AT. This is how the jallib
+      device files land a value in a port shadow register without a separate
+      copy step.</p>
+    </section>
 
     <p>Procedures and functions can be nested.</p>
 

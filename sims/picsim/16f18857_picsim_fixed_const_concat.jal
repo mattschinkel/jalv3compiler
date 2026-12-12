@@ -1,0 +1,57 @@
+-- ------------------------------------------------------
+-- Title: 16F18857 picsim witness — a padded const string copies its text only
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    `s = C & "x"` where `C` is `const string[8] = "ab"` must produce
+--    "abx" (error 0).  The const operand's text length is 2; its capacity
+--    is 8.  Before the fix the fixed concat used the capacity, saw 8 + 1 > 8
+--    and raised the overflow path, leaving `s` unchanged.  See
+--    docs/designs/string_promotion_20261210.md (D2).
+--
+-- @picsim_validate begin
+--
+-- steps: 6000000
+-- expect byte v_b0 97
+-- expect byte v_b1 98
+-- expect byte v_b2 120
+-- expect byte v_e 0
+-- expect byte v__check_step 1
+--
+-- @picsim_validate end
+--
+-- ------------------------------------------------------
+
+include regression_16f18857_device
+
+alias led is pin_A0
+pin_A0_direction = OUTPUT
+
+include regression
+
+const string[8] C = "ab"
+var string[8] s
+var volatile byte b0 = 0
+var volatile byte b1 = 0
+var volatile byte b2 = 0
+var volatile byte e = 255
+
+procedure _run() is
+   regression_begin_run()
+   s = C & "x"
+   b0 = s[0]
+   b1 = s[1]
+   b2 = s[2]
+   e = _string_error
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+led = low
+
+forever loop
+end loop

@@ -190,9 +190,11 @@
           <row>
             <entry>'&amp;'</entry>
 
-            <entry>Binary AND</entry>
+            <entry>Binary AND; string concatenation when either operand is a
+            string</entry>
 
-            <entry>Promotion<sup>2</sup></entry>
+            <entry>Promotion<sup>2</sup> for numbers; a string kind<sup>7</sup>
+            for a concatenation</entry>
           </row>
 
           <row>
@@ -271,5 +273,17 @@
           lookup function.</li>
         </ul></li>
     </ul>
+
+    <p><sup>7</sup>A <codeph>&amp;</codeph> with a string on either side
+    concatenates instead of ANDing: the other operand is rendered as text
+    (integers and floats as decimal, byte arrays verbatim) and the result
+    kind follows the operands. An all-constant chain folds to one constant
+    string (no heap); a dynamic string operand gives a dynamic result; any
+    other combination (fixed-capacity operands, runtime numbers) gives a
+    fixed-capacity result. A one-character literal counts as a string here,
+    so <codeph>"a" &amp; 1</codeph> is "a1" and the character-code AND is
+    written <codeph>byte("a") &amp; 1</codeph>. See
+    <xref href="strings_dynamic.dita"/> and
+    <xref href="strings_fixed.dita"/>.</p>
   </body>
 </topic>

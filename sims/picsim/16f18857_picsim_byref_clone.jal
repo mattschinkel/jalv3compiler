@@ -8,7 +8,7 @@
 --    the string-flavor clone candidate set.  A string actual passed to
 --    `byref in out arr[]` is cloned (one string-handle body) instead of the
 --    default one non-cloned body; the write through the formal still lands
---    in the caller's string payload, `_is_string()` sees tag 3, and COUNT
+--    in the caller's string payload, `_is_string(arr)` sees tag 3, and COUNT
 --    stays the text length.
 --
 -- ----------------------------------------------------------------------------
@@ -33,7 +33,7 @@ var volatile byte _ck_cnt = 0
 procedure setb(byref in out arr[]) is
    pragma byref_clone on
    arr[0] = 66
-   if _is_string() then
+   if _is_string(arr) then
       _ck_is = 1
    end if
    _ck_cnt = byte(COUNT(arr))

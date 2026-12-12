@@ -18,7 +18,7 @@
     <p>JALv3 is a fork of the JALv2 compiler. In addition to the classic
     PIC10/12/14/18 targets it supports PIC32 (MIPS32) and ESP32 (Xtensa LX6)
     devices. It extends the language with pointers, dynamic strings,
-    fixed-capacity strings, native bit arrays, multi-dimensional arrays, wide
+    fixed-capacity strings, bit arrays, multi-dimensional arrays, wide
     integers up to 128 bits, optional parameters with defaults, text
     conversion casts, COUNT, and a cooperative task scheduler. These features
     are described in the chapters that follow.</p>

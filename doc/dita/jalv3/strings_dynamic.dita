@@ -21,33 +21,8 @@ INCLUDE strings_dynamic
 VAR STRING name = "JALv3"
 VAR STRING out</codeblock>
 
-    <p>Each handle holds three index-sized fields (offset, length, and
-    capacity) plus the payload bytes, which live in the heap. The width of
-    the index fields is selected with a pragma (see below).</p>
-
-    <section>
-      <title>Heap configuration</title>
-
-      <codeblock>PRAGMA STRING INDEX AUTO | BYTE | WORD
-PRAGMA STRING ALLOC FIRST_FIT | BEST_FIT
-PRAGMA STRING RETRY ON | OFF</codeblock>
-
-      <p>INDEX selects the width of the per-handle offset, length, and
-      capacity fields and of the heap block headers. AUTO chooses a width
-      from the declared heap size; BYTE and WORD force the width.</p>
-
-      <p>ALLOC selects the free-block search: FIRST_FIT takes the first block
-      that is large enough, BEST_FIT the smallest such block.</p>
-
-      <p>RETRY controls what happens when an allocation fails. With ON, the
-      allocator compacts the heap once and retries the search; with OFF it
-      fails immediately and sets the error byte.</p>
-
-      <p>The older forms <codeph>PRAGMA STRING HEAP &lt;bytes&gt;</codeph> and
-      <codeph>CONST WORD _string_heap_size = ...</codeph> were removed. Set
-      the heap size with <codeph>pragma target string_heap_size
-      &lt;bytes&gt;</codeph> instead.</p>
-    </section>
+    <p>Each handle holds three fields (offset, length, and capacity) plus
+    the payload bytes, which live in the heap.</p>
 
     <section>
       <title>Assignment, copying, and concatenation</title>
@@ -66,18 +41,46 @@ msg = "Hello, " &amp; src &amp; "!"
 msg = msg &amp; ""                    -- empty by concatenation; frees the payload</codeblock>
 
       <p>Concatenation also works in expression position: as either operand of
-      == or !=, and as a procedure argument. The chain is evaluated into a
-      compiler-generated heap cell and then behaves like any other dynamic
-      string.</p>
+      == or !=, and as a procedure argument. The result kind is promoted from
+      the operands: an all-constant chain folds to a constant string (no
+      heap), a chain of fixed-capacity strings becomes a fixed-capacity cell
+      (no heap), and a dynamic string operand makes the result a dynamic
+      string in a compiler-generated heap cell.</p>
 
       <codeblock>IF msg == "Hello, " &amp; src &amp; "!" THEN ... END IF
 IF "Hi, " &amp; src == msg THEN ... END IF
 print_string(serial_data, "t=" &amp; src)</codeblock>
 
-      <p>The &amp; operator remains the bitwise AND when the left operand is
-      not a string, so conditions such as (c1 == 1) &amp; (c2 == 2) keep their
-      meaning. Once a string operand has been seen, a non-string operand after
-      &amp; is a compile error.</p>
+      <p>The &amp; operator remains the bitwise AND when neither operand is a
+      string, so conditions such as (c1 == 1) &amp; (c2 == 2) keep their
+      meaning. A string on either side makes it a concatenation, so
+      <codeph>5 &amp; "a"</codeph> is "5a" as well as
+      <codeph>"a" &amp; 5</codeph>. Once the operation is a string
+      concatenation, every operand must be something that can be rendered as
+      text: a string, an integer, a float, or a byte array, for example. A BIT
+      or a record is refused with <codeph>string value expected</codeph>.</p>
+
+      <p>A one-character literal is a string here, so
+      <codeph>"a" &amp; 1</codeph> is "a1"; the numeric meaning is written
+      explicitly as <codeph>byte("a") &amp; 1</codeph>. In a numeric
+      comparison a one-character literal keeps its character-code meaning
+      (<codeph>"a" == 97</codeph>).</p>
+
+      <p>In a string comparison the <codeph>&amp;</codeph> run after the
+      right operand belongs to the comparison, even when its first operand is
+      a number: <codeph>IF s == 5 &amp; "a"</codeph> compares <codeph>s</codeph>
+      with "5a". This overrides the usual <codeph>&amp;</codeph>-after-
+      <codeph>==</codeph> precedence (see
+      <xref href="operator_precedence.dita"/>); the same comparison can be
+      written <codeph>IF s == (5 &amp; "a")</codeph>. A string compared with
+      a bare number (<codeph>s == 5</codeph>) is still an error.</p>
+
+      <p>A parenthesized expression can stand as a chain or assignment
+      operand: <codeph>s = 5 &amp; (t)</codeph>,
+      <codeph>s = (n + 1) &amp; "x"</codeph> and
+      <codeph>VAR STRING[8] s = (5 &amp; "a")</codeph> all take the value
+      between the parentheses as one operand (a string, or a number to
+      render).</p>
     </section>
 
     <section>
@@ -95,10 +98,46 @@ VAR SQWORD big = -1234567890
 out = "cnt=" &amp; cnt &amp; " addr=" &amp; addr
 out = "neg: " &amp; -42 &amp; " sqw: " &amp; big</codeblock>
 
-      <p>Floating point constants render as shortest round-trip decimal, so
-      1.5 becomes "1.5", 100.0 becomes "100", and 1e-8 becomes "0.00000001".
-      Runtime floating point variables and BIT values are not converted and
-      produce a clean compile error.</p>
+      <p>Floating point values render as shortest round-trip decimal,
+      constants and runtime variables alike, so 1.5 becomes "1.5", 100.0
+      becomes "100", and 1e-8 becomes "0.00000001". A runtime float is
+      rendered by the string runtime's float renderer, the same one the
+      STRING cast uses. BIT values are not converted: a BIT in a chain is a
+      compile error.</p>
+    </section>
+
+    <section>
+      <title>Characters and subscripts</title>
+
+      <p>A dynamic string can be indexed like an array of characters. A
+      subscript reaches the payload character, not the handle fields:</p>
+
+      <codeblock>VAR STRING msg = "hello"
+VAR BYTE c
+c = msg[1]          -- 'e'
+msg[0] = "H"        -- one-character literal: the char code 72</codeblock>
+
+      <p>The index may be a constant or a runtime value. A read is unchecked,
+      exactly like an array subscript: an index at or past the current length
+      reads whatever occupies the heap block at that offset. A write is
+      checked against COUNT(msg):</p>
+
+      <ul>
+        <li>an index below the current length stores the character in
+        place;</li>
+
+        <li>an index equal to the length appends that one character, growing
+        the block;</li>
+
+        <li>an index beyond the length is refused: the text is unchanged and
+        _string_error records _string_error_range. A grow that runs out of
+        heap records _string_error_heap_full.</li>
+      </ul>
+
+      <p>Gaps are never filled: only the end of the string grows. The same
+      forms work through a string pointer (<codeph>VAR POINTER p AS VAR
+      STRING</codeph>): p[i] reads or writes one character of the string it is
+      bound to. See <xref href="pointers.dita"/>.</p>
     </section>
 
     <section>
@@ -106,14 +145,14 @@ out = "neg: " &amp; -42 &amp; " sqw: " &amp; big</codeblock>
 
       <p>COUNT returns the current character count of a dynamic string, which
       is not the same as the capacity of a fixed-capacity string. The
-      _length(expr) spelling is still accepted; with -warn-misc the compiler
-      suggests COUNT instead.</p>
+      _length(expr) spelling is accepted as a synonym.</p>
 
       <p>The shared byte _string_error records the result of the most recent
       string operation. Reading it returns the stored code and resets the byte
       to none, so read it once per operation when the exact code matters. The
       symbolic constants are string_error_none, string_error_heap_full,
-      string_error_overflow, and string_error_invalid.</p>
+      string_error_overflow, string_error_invalid, and
+      string_error_range.</p>
 
       <codeblock>VAR BYTE err = _string_error
 IF err == string_error_heap_full THEN ... END IF</codeblock>
@@ -123,40 +162,27 @@ IF err == string_error_heap_full THEN ... END IF</codeblock>
     </section>
 
     <section>
-      <title>Library helpers</title>
+      <title>String built-ins</title>
 
-      <p>After INCLUDE strings_dynamic the following functions are available.
-      They return a BIT: TRUE on success, FALSE on failure or truncation.</p>
+      <p>The compiler provides these built-ins for dynamic strings. They are
+      available in any program that has a string heap; no include is
+      needed.</p>
 
-      <codeblock>string_append(string IN OUT dst, STRING IN src)
-string_append_truncate(string IN OUT dst, STRING IN src, WORD IN max_len)
-string_truncate(STRING IN OUT dst, WORD IN max_len)
-string_from_array(STRING IN OUT dst, BYTE IN src_array[])
-string_from_array_truncate(STRING IN OUT dst, BYTE IN src_array[], WORD IN max_len)
-string_to_array(BYTE OUT dst_array[], STRING IN src)
-string_to_array_truncate(BYTE OUT dst_array[], STRING IN src, WORD IN max_len)
-string_heap_compact()</codeblock>
+      <codeblock>_string_append(STRING IN OUT dst, STRING IN src)
+_string_append_truncate(STRING IN OUT dst, STRING IN src, WORD IN max_len)
+_string_truncate(STRING IN OUT dst, WORD IN max_len)
+_string_from_array(STRING IN OUT dst, BYTE IN src_array[])
+_string_from_array_truncate(STRING IN OUT dst, BYTE IN src_array[], WORD IN max_len)
+_string_to_array(BYTE OUT dst_array[], STRING IN src)
+_string_to_array_truncate(BYTE OUT dst_array[], STRING IN src, WORD IN max_len)
+_string_heap_compact()</codeblock>
 
-      <p>The truncating helpers return FALSE when bytes were dropped. The
-      same built-ins may also be spelled with a leading underscore, for
-      example _string_append and _string_heap_compact.</p>
+      <p>They return a BIT. The truncating forms return FALSE when bytes were
+      dropped; the others return the operation's own result.</p>
 
-      <p>string_heap_compact() packs the live heap blocks and patches every
+      <p>_string_heap_compact() packs the live heap blocks and patches every
       dynamic handle's offset. It returns FALSE when the work table cannot be
       emitted or heap support is missing.</p>
-    </section>
-
-    <section>
-      <title>Pointers to dynamic strings</title>
-
-      <p>A pointer whose pointee contract is VAR STRING can be bound to a
-      dynamic string, and assignments and concatenations through the pointer
-      operate on the string it refers to. See <xref href="pointers.dita"/>.</p>
-
-      <codeblock>VAR POINTER p AS VAR STRING
-p IS name
-p = "hello"
-p = p &amp; " tail"</codeblock>
     </section>
   </body>
 </topic>

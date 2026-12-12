@@ -21,8 +21,8 @@
  * ELEMENT code + ARRAY; a pointer carries its POINTEE code with no
  * separate pointer bit, because the formal aliases the pointee (a
  * pointer-to-byte is a byte view, a pointer-to-string a string).  The
- * unsigned scalar predicates ignore SIGNED, so `_is_byte()` stays true
- * for an sbyte; `_is_sbyte()` is the signed test. */
+ * unsigned scalar predicates ignore SIGNED, so `_is_byte(a)` stays true
+ * for an sbyte; `_is_sbyte(a)` is the signed test. */
 #define BYREF_TAG_CODE_MASK     0x07U
 #define BYREF_TAG_BYTE          0x00U
 #define BYREF_TAG_WORD          0x01U

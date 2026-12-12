@@ -16,7 +16,7 @@ of low-level hardware programming. Its syntax is loosely based on Pascal.
 - **Dynamic strings** — `var string` with a compacting heap and `&`
   concatenation, plus fixed-size `var string[N]` with well-defined
   overflow behavior
-- **Native bit arrays** (`var bit flags[32]`) and **multidimensional
+- **Bit arrays** (`var bit flags[32]`) and **multidimensional
   arrays**
 - **Wide integers up to 128 bits** (`dword`, `qword` and beyond)
 - **Cooperative multitasking** — `task name() is …` (slots are sized

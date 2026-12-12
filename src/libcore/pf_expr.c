@@ -1005,6 +1005,26 @@ void pfile_cmd_op_add(pfile_t *pf,
 
   dst = (pdst) ? *pdst : VALUE_NONE;
 
+  /* `&` with a string operand is a concatenation: ask the front end
+   * before the char-literal fix below turns a one-character literal into
+   * its code.  No string operand -> VALUE_NONE and the numeric AND runs. */
+  if ((OPERATOR_ANDB == op) && pf->vectors->pf_expr_concat_fn) {
+    value_t cat;
+
+    cat = pf->vectors->pf_expr_concat_fn(pf, val1, val2);
+    if (cat) {
+      if (pdst) {
+        if (*pdst) {
+          value_release(*pdst);
+        }
+        *pdst = cat;
+      } else {
+        value_release(cat);
+      }
+      return;
+    }
+  }
+
   /* check val1 and/or val2 for strings. currently
      strings cannot be used as operators for any expression
 

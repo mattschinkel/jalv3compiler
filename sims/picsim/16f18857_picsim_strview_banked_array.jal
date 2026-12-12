@@ -1,0 +1,73 @@
+-- ----------------------------------------------------------------------------
+-- Title: 16F18857 picsim witness: string payload view + banked array, one formal
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    A dynamic string whose heap is larger than one bank (65 bytes) is passed
+--    through its payload VIEW together with a 200-byte user array through ONE
+--    `byref in arr[]` formal.  This is the supported >64-byte path: the formal
+--    gets a runtime chunk map and the callee walks it for both actuals.
+--
+--    The walk's scratch `_pic_temp` is created in the device's shared window
+--    (16F18857 `pragma shared 0x00-0x0B,0x70-0x7F`; it first lands at 0x7e), so
+--    it is flagged SHARED.  It then grows and pic_var_late_replace_all()
+--    re-places it at 0x1ce after the final layout install WITHOUT re-deriving
+--    the flag; the emitter skips the bank select for a SHARED variable, so the
+--    walk's `movwf _pic_temp` went to 0x04b (BSR=0) instead of 0x1cb and the
+--    index stayed stale.  `arr[i]` then matched the first chunk and read the
+--    wrong byte (0 instead of 2).  pic_var.c re-derives the flag on the final
+--    re-placement.
+--
+--    `get` reads arr[0]/arr[i] for the string ('h'/'o') and the array (1/2);
+--    `put` stores through the same formal and the bytes are read back.
+--
+-- @picsim_validate begin
+--
+-- expect byte v__check_step 2
+-- expect byte v__ck_a0 0x68
+-- expect byte v__ck_a1 0x6f
+-- expect byte v__ck_s0 0x01
+-- expect byte v__ck_s1 0x02
+-- expect byte v__ck_w0 0x45
+-- expect byte v__ck_w1 0x09
+--
+-- @picsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_16f18857_device
+include regression
+pragma target string_heap_size 65
+
+var volatile byte _ck_a0 = 0
+var volatile byte _ck_a1 = 0
+var volatile byte _ck_s0 = 0
+var volatile byte _ck_s1 = 0
+var volatile byte _ck_w0 = 0
+var volatile byte _ck_w1 = 0
+
+procedure get(byref in arr[], byte in i) is
+   _ck_s0 = arr[0]
+   _ck_s1 = arr[i]
+end procedure
+
+procedure put(byref in out arr[], byte in i, byte in c) is
+   arr[i] = c
+end procedure
+
+var string s
+var byte big[200]
+
+s = "hello"
+big[0] = 1
+big[199] = 2
+get(s, 4)
+_ck_a0 = _ck_s0
+_ck_a1 = _ck_s1
+regression_checkpoint()
+get(big, 199)
+regression_checkpoint()
+put(s, 1, 0x45)
+put(big, 199, 9)
+_ck_w0 = s[1]
+_ck_w1 = big[199]

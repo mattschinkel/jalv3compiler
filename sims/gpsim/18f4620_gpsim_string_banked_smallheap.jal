@@ -1,0 +1,78 @@
+-- ----------------------------------------------------------------------------
+-- Title: 18F4620 gpsim witness: small-heap string + banked array, one byref formal
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    The PIC18 twin of sims/picsim/16f18857_picsim_string_banked_smallheap.jal.
+--    The pinned overlays carve the GPR into 176-byte blocks with 80-byte gaps,
+--    so a 200-byte array is placed across several runs.  A dynamic string whose
+--    heap fits ONE bank (64 bytes) and that array are passed through ONE
+--    `byref` formal: the small-heap branch used to hand the callee a bare
+--    payload pointer with no layout, so `arr[199]` read 0 instead of 2.  The
+--    payload view + the formal's runtime chunk map now serve both.
+--
+-- @gpsim_validate begin
+-- steps: 120000
+-- frequency_hz: auto
+-- expect byte v__check_step 2
+-- expect byte v__ck_a0 0x68
+-- expect byte v__ck_a1 0x6f
+-- expect byte v__ck_s0 0x01
+-- expect byte v__ck_s1 0x02
+-- expect byte v__ck_w0 0x45
+-- expect byte v__ck_w1 0x09
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+pragma target string_heap_size 64
+
+var volatile byte _ck_a0 = 0
+var volatile byte _ck_a1 = 0
+var volatile byte _ck_s0 = 0
+var volatile byte _ck_s1 = 0
+var volatile byte _ck_w0 = 0
+var volatile byte _ck_w1 = 0
+
+procedure get(byref in arr[], byte in i) is
+   _ck_s0 = arr[0]
+   _ck_s1 = arr[i]
+end procedure
+
+procedure put(byref in out arr[], byte in i, byte in c) is
+   arr[i] = c
+end procedure
+
+var string s
+var byte big[200]
+var volatile byte pin_0x00[176] at 0x00
+var volatile byte pin_0x100[176] at 0x100
+var volatile byte pin_0x200[176] at 0x200
+var volatile byte pin_0x300[176] at 0x300
+var volatile byte pin_0x400[176] at 0x400
+var volatile byte pin_0x500[176] at 0x500
+var volatile byte pin_0x600[176] at 0x600
+var volatile byte pin_0x700[176] at 0x700
+var volatile byte pin_0x800[176] at 0x800
+var volatile byte pin_0x900[176] at 0x900
+var volatile byte pin_0xA00[176] at 0xA00
+var volatile byte pin_0xB00[176] at 0xB00
+var volatile byte pin_0xC00[176] at 0xC00
+var volatile byte pin_0xD00[176] at 0xD00
+var volatile byte pin_0xE00[176] at 0xE00
+var volatile byte pin_0xEB0[176] at 0xEB0
+s = "hello"
+big[0] = 1
+big[199] = 2
+get(s, 4)
+_ck_a0 = _ck_s0
+_ck_a1 = _ck_s1
+regression_checkpoint()
+get(big, 199)
+regression_checkpoint()
+put(s, 1, 0x45)
+put(big, 199, 9)
+_ck_w0 = s[1]
+_ck_w1 = big[199]

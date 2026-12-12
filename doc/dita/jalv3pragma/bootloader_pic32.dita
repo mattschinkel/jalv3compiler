@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="bootloader_pic32" xml:lang="en-US">
+  <title>PIC32</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA BOOTLOADER PIC32 [ <i>cexpr</i> ]</codeblock>
+
+    <p>The legacy spelling of <codeph>PRAGMA BOOTLOADER</codeph> on PIC32,
+    kept as an alias. It builds the program as an application for an external
+    bootloader, with no boot block and no configuration words in the
+    image.</p>
+
+    <p>The address is optional here and defaults to 0x9D000000, the start of
+    program flash. When it is given it must lie in program flash, at or above
+    0x9D000000.</p>
+
+    <codeblock>PRAGMA BOOTLOADER PIC32             -- app at 0x9D000000
+PRAGMA BOOTLOADER PIC32 0x9D004000  -- app after a 16 KB bootloader</codeblock>
+
+    <p>The pragma requires the PIC32 back end and conflicts with a
+    self-booting image (<codeph>PRAGMA TARGET LOADER INTERNAL</codeph>) and
+    with <codeph>PRAGMA TARGET IMAGE BFM</codeph>.</p>
+  </body>
+</topic>

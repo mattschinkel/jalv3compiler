@@ -65,7 +65,7 @@ var volatile byte fl_hi
 
 procedure qread(byref in a[]) is
    var qword v at a
-   if _is_qword() then
+   if _is_qword(a) then
       q_in = 1
    else
       q_in = 2
@@ -77,7 +77,7 @@ end procedure
 procedure qwrite(byref in out a[]) is
    var qword v at a
    v = 0xDEADBEEF01020304
-   if _is_qword() then
+   if _is_qword(a) then
       q_wout = 1
    else
       q_wout = 2
@@ -88,11 +88,11 @@ end procedure
 procedure mixptr(byref in out a[]) is
    var qword qv at a
    var byte bv at a
-   if _is_qword() then
+   if _is_qword(a) then
       qv = 0x1122334455667788
       mix_out = mix_out | 0x01
    end if
-   if _is_byte() then
+   if _is_byte(a) then
       bv = 0x5A
       mix_out = mix_out | 0x02
    end if
@@ -106,19 +106,19 @@ procedure widths(byref in out a[]) is
    var float fv at a
    var byte k
    k = 0
-   if _is_oword() then
+   if _is_oword(a) then
       ov = 0x112233445566778899AABBCCDDEEFF00
       k = k | 0x01
    end if
-   if _is_dword() then
+   if _is_dword(a) then
       dv = 0x11223344
       k = k | 0x02
    end if
-   if _is_word() then
+   if _is_word(a) then
       wv = 0xABCD
       k = k | 0x04
    end if
-   if _is_float() then
+   if _is_float(a) then
       fv = 1.5
       k = k | 0x08
    end if

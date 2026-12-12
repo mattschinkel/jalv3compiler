@@ -976,10 +976,22 @@ static void pic_assign_from_function(pfile_t *pf, value_t dst,
  * is paid on the pointer-class tail, not on every assignment. */
 static boolean_t pic_assign_dst_is_ptr_class(pfile_t *pf, value_t dst)
 {
-  unsigned action;
+  variable_t var;
+  unsigned   action;
 
+  /* A formal with a runtime chunk map is an ARRAY object, not a plain
+   * pointer: one of its call sites may be a pointer actual (which sets
+   * PTR_LOOKUP on the shared formal and writes the map's LINEAR marker),
+   * and the store must then walk the map -- the pointer-class store is
+   * linear and ignores it.  Leave those to the indirect/plan path. */
+  var = value_variable_get(dst);
+  if (var && (VARIABLE_NONE != var)
+      && variable_flag_test(var, VARIABLE_FLAG_PTR_LOOKUP)
+      && (VARIABLE_NONE != pic_var_openarray_formal_map_get(var))) {
+    return BOOLEAN_FALSE;
+  }
   action = pic_access_var_action_get(pf, "assign:dst",
-      value_variable_get(dst), PIC_ACCESS_OP_ASSIGN_CLASS);
+      var, PIC_ACCESS_OP_ASSIGN_CLASS);
   return (boolean_t) ((PIC_ACCESS_ACTION_ASSIGN_PTR_CLASS == action)
       || (PIC_ACCESS_ACTION_ASSIGN_RUNTIME_PTR_CLASS == action));
 }
@@ -996,9 +1008,21 @@ static boolean_t pic_assign_src_is_ptr_class(pfile_t *pf, value_t src)
 
 static boolean_t pic_assign_src_is_runtime_ptr_class(pfile_t *pf, value_t src)
 {
+  variable_t var;
+
+  /* A formal with a runtime chunk map is an ARRAY object: one of its call
+   * sites may be a pointer actual (which sets the pointer flags and writes
+   * the map's LINEAR marker), and the read must then walk the map -- the
+   * pointer-read helper is linear and ignores it. */
+  var = value_variable_get(src);
+  if (var && (VARIABLE_NONE != var)
+      && variable_flag_test(var, VARIABLE_FLAG_PTR_LOOKUP)
+      && (VARIABLE_NONE != pic_var_openarray_formal_map_get(var))) {
+    return BOOLEAN_TRUE;
+  }
   return (boolean_t) (PIC_ACCESS_ACTION_ASSIGN_RUNTIME_PTR_CLASS
       == pic_access_var_action_get(pf, "assign:runtime_src",
-            value_variable_get(src), PIC_ACCESS_OP_ASSIGN_CLASS));
+            var, PIC_ACCESS_OP_ASSIGN_CLASS));
 }
 
 void pic_op_assign(pfile_t *pf, operator_t op, value_t dst, 

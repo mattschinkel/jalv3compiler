@@ -6,7 +6,7 @@
 -- Description:
 --   Covers the bitmask tag predicates: qword/oword/float, signed scalars,
 --   byte element array, and the kind predicates.  A pointer actual carries
---   its pointee type, so a byte pointer reports _is_byte() and COUNT 1.
+--   its pointee type, so a byte pointer reports _is_byte(a) and COUNT 1.
 --   Uniform procedures fold their tag; `kind' is called with several types
 --   so its tag stays live.  The qword/oword scalar views are read through an
 --   `at' overlay to prove the 8/16-byte alias is real.
@@ -64,10 +64,10 @@ var volatile byte mix_p
 
 procedure qs(byref in a[]) is
    var qword v at a
-   if _is_qword() then
+   if _is_qword(a) then
       q_ok = 1
    end if
-   if _is_qword_array() then
+   if _is_qword_array(a) then
       q_arr_ok = 2
    end if
    q_seen = byte(v)
@@ -75,83 +75,83 @@ end procedure
 
 procedure qa(byref in a[]) is
    var qword v at a
-   if _is_qword_array() then
+   if _is_qword_array(a) then
       q_arr_ok = 1
    end if
    q_seen = byte(v)
 end procedure
 
 procedure os(byref in a[]) is
-   if _is_oword() then
+   if _is_oword(a) then
       o_ok = 1
    end if
 end procedure
 
 procedure oa(byref in a[]) is
-   if _is_oword_array() then
+   if _is_oword_array(a) then
       o_arr_ok = 1
    end if
 end procedure
 
 procedure fs(byref in a[]) is
-   if _is_float() then
+   if _is_float(a) then
       f_ok = 1
    end if
-   if _is_dword() then
+   if _is_dword(a) then
       f_dword_bad = 1
    end if
 end procedure
 
 procedure fa(byref in a[]) is
-   if _is_float_array() then
+   if _is_float_array(a) then
       f_arr_ok = 1
    end if
 end procedure
 
 procedure sbs(byref in a[]) is
-   if _is_sbyte() then
+   if _is_sbyte(a) then
       sb_ok = 1
    end if
-   if _is_byte() then
+   if _is_byte(a) then
       sb_byte_ok = 1
    end if
 end procedure
 
 procedure sws(byref in a[]) is
-   if _is_sword() then
+   if _is_sword(a) then
       sw_ok = 1
    end if
 end procedure
 
 procedure sds(byref in a[]) is
-   if _is_sdword() then
+   if _is_sdword(a) then
       sd_ok = 1
    end if
 end procedure
 
 procedure sqs(byref in a[]) is
-   if _is_sqword() then
+   if _is_sqword(a) then
       sq_ok = 1
    end if
 end procedure
 
 procedure sos(byref in a[]) is
-   if _is_soword() then
+   if _is_soword(a) then
       so_ok = 1
    end if
 end procedure
 
 procedure bas(byref in a[]) is
-   if _is_byte_array() then
+   if _is_byte_array(a) then
       ba_ok = 1
    end if
-   if _is_byte() then
+   if _is_byte(a) then
       ba_byte_bad = 1
    end if
 end procedure
 
 procedure bps(byref in a[]) is
-   if _is_byte() then
+   if _is_byte(a) then
       bp_ok = 1
    end if
 end procedure
@@ -159,31 +159,31 @@ end procedure
 procedure kind(byref in a[]) is
    var byte k
    k = 0
-   if _is_qword() then
+   if _is_qword(a) then
       k = k | 0x01
    end if
-   if _is_oword() then
+   if _is_oword(a) then
       k = k | 0x02
    end if
-   if _is_float() then
+   if _is_float(a) then
       k = k | 0x04
    end if
-   if _is_byte_array() then
+   if _is_byte_array(a) then
       k = k | 0x10
    end if
-   if _is_qword_array() then
+   if _is_qword_array(a) then
       k = k | 0x20
    end if
-   if _is_byte() then
+   if _is_byte(a) then
       k = k | 0x80
    end if
-   if _is_qword() then
+   if _is_qword(a) then
       mix_q = k
    end if
-   if _is_byte_array() then
+   if _is_byte_array(a) then
       mix_ba = k
    end if
-   if _is_byte() then
+   if _is_byte(a) then
       mix_p = k
    end if
 end procedure

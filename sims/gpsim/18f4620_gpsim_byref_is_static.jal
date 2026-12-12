@@ -1,0 +1,128 @@
+-- ----------------------------------------------------------------------------
+-- Title: 18F4620 gpsim -- `_is_*()` folds a known type to a constant
+-- Author: Matthew Schinkel, Copyright (c) 2026, all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--   A predicate works on any value, anywhere: when the type is known at
+--   compile time it folds to a constant bit, including at global scope and
+--   on locals, open-array formals, arrays, strings, pointers (tested by
+--   their pointee) and literals.  Only a byref formal keeps the runtime tag,
+--   because its view type is the caller's; `take' proves both paths in one
+--   body.
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- expect byte v__check_step 1
+-- expect byte v_s0 0x01
+-- expect byte v_s1 0x00
+-- expect byte v_s2 0x01
+-- expect byte v_s3 0x01
+-- expect byte v_s4 0x01
+-- expect byte v_s5 0x01
+-- expect byte v_s6 0x01
+-- expect byte v_s7 0x01
+-- expect byte v_s8 0x01
+-- expect byte v_s9 0x01
+-- expect byte v_s10 0x00
+-- expect byte v_s11 0x01
+-- expect byte v_s12 0x01
+-- expect byte v_s13 0x01
+-- expect byte v_s14 0x01
+-- expect byte v_s15 0x00
+-- expect byte v_s16 0x01
+-- expect byte v_s17 0x01
+-- expect byte v_s18 0x00
+-- expect byte v_s19 0x00
+-- expect byte v_t0 0x01
+-- expect byte v_t1 0x00
+-- expect byte v_t2 0x01
+-- expect byte v_t3 0x01
+-- expect byte v_t4 0x00
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+
+pragma target string_heap_size 64
+
+var byte vb
+var word vw
+var sbyte vsb
+var float vf
+var byte arr[3]
+const byte ca[] = "hi"
+var string str
+var pointer ptr as var word
+var bit bits[8]
+var bit one_bit
+
+var volatile byte s0
+var volatile byte s1
+var volatile byte s2
+var volatile byte s3
+var volatile byte s4
+var volatile byte s5
+var volatile byte s6
+var volatile byte s7
+var volatile byte s8
+var volatile byte s9
+var volatile byte s10
+var volatile byte s11
+var volatile byte s12
+var volatile byte s13
+var volatile byte s14
+var volatile byte s15
+var volatile byte s16
+var volatile byte s17
+var volatile byte s18
+var volatile byte s19
+var volatile byte t0
+var volatile byte t1
+var volatile byte t2
+var volatile byte t3
+var volatile byte t4
+
+-- non-byref formals fold; the byref formal keeps its runtime tag
+procedure take(byte in v[], byref in a[]) is
+   t0 = _is_byte_array(v)
+   t1 = _is_byte(v)
+   t2 = _is_array(v)
+   t3 = _is_byte_array(a)
+   t4 = _is_word_array(a)
+end procedure
+
+var byte baz[3]
+
+procedure run() is
+   var word lw
+
+   regression_begin_run()
+   lw = 0
+   s0  = _is_byte(vb)
+   s1  = _is_byte(vw)
+   s2  = _is_word(vw)
+   s3  = _is_sbyte(vsb)
+   s4  = _is_byte(vsb)
+   s5  = _is_float(vf)
+   s6  = _is_array(arr)
+   s7  = _is_byte_array(arr)
+   s8  = _is_string(str)
+   s9  = _is_word(ptr)
+   s10 = _is_byte(ptr)
+   s11 = _is_byte(3)
+   s12 = _is_word(0x1234)
+   s13 = _is_array(ca)
+   s14 = _is_byte_array(ca)
+   s15 = _is_string(ca)
+   s16 = _is_word(lw)
+   s17 = _is_array(bits)
+   s18 = _is_byte_array(bits)
+   s19 = _is_byte(one_bit)
+   take(baz, baz)
+   regression_checkpoint()
+end procedure
+
+run()

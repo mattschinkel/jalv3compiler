@@ -29,8 +29,9 @@ matrix[row][2] = value</codeblock>
 
     <codeblock>VAR BYTE matrix[2][3] = {{1, 2, 3}, {4, 5, 6}}</codeblock>
 
-    <p>COUNT returns the extent of the first dimension. Applying a subscript
-    first asks for the extent of the next dimension:</p>
+    <p>COUNT returns the number of elements along the first dimension.
+    Applying a subscript first asks for the number of elements along the next
+    dimension:</p>
 
     <codeblock>COUNT(matrix)       -- 2
 COUNT(matrix[0])    -- 3</codeblock>

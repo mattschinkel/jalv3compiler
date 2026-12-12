@@ -127,6 +127,8 @@ void pic_var_pair_compare(pfile_t *pf, const cmd_t cmd_head);
 /* the runtime chunk map of ONE open-array formal (its own storage, filled by
  * every call site), or VARIABLE_NONE while the formal uses its baked map */
 variable_t pic_var_openarray_formal_map_get(variable_t formal);
+void       pic_var_openarray_formal_linear_set(variable_t formal, boolean_t linear);
+boolean_t  pic_var_openarray_formal_linear_get(variable_t formal);
 /* a formal whose call sites cannot all hand over a layout keeps the baked
  * map (the actual is a bare pointer, or the callee is reached through a
  * function pointer / as a reentrant procedure) */

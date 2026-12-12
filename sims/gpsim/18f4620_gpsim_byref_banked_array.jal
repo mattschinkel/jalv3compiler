@@ -1,0 +1,91 @@
+-- ----------------------------------------------------------------------------
+-- Title: 18F4620 gpsim witness: byref of a BANKED (chunked) array
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    On PIC18 the GPR (0x000..0xF7F) is contiguous, so a byref actual is
+--    normally placed in one run and needs no chunk map.  The pinned overlays
+--    below carve it into 176-byte blocks, leaving 80-byte gaps: a 200-byte
+--    actual then cannot fit one run and is placed across three of them.
+--
+--    The 200-byte actual takes the byref `_byrefargN` VIEW path (a view is
+--    created only up to 255 bytes), so the single-layout chunk-map hand-off
+--    has to resolve the view's MASTER: the pre-fix copy looked the map up by
+--    the view, found nothing, and the propagation fixpoint spun (the layout
+--    trials emitted the spin before the final install).  With the map on the
+--    formal, `arr[0]`/`arr[199]` read and write the right gap bytes.
+--
+-- @gpsim_validate begin
+-- steps: 80000
+-- frequency_hz: auto
+-- expect byte v__check_step 2
+-- expect byte v__ck_lo 0x11
+-- expect byte v__ck_hi 0x22
+-- expect byte v__ck_w0 0x78
+-- expect byte v__ck_w1 0x56
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+
+var volatile byte _ck_lo = 0
+var volatile byte _ck_hi = 0
+var volatile byte _ck_w0 = 0
+var volatile byte _ck_w1 = 0
+
+procedure peek(byref in arr[]) is
+   _ck_lo = arr[0]
+   _ck_hi = arr[199]
+end procedure
+
+procedure bump(byref in out arr[]) is
+   arr[0] = 0x78
+   arr[199] = 0x56
+end procedure
+
+var volatile byte pin_0x00[176] at 0x00
+var volatile byte pin_0x100[176] at 0x100
+var volatile byte pin_0x200[176] at 0x200
+var volatile byte pin_0x300[176] at 0x300
+var volatile byte pin_0x400[176] at 0x400
+var volatile byte pin_0x500[176] at 0x500
+var volatile byte pin_0x600[176] at 0x600
+var volatile byte pin_0x700[176] at 0x700
+var volatile byte pin_0x800[176] at 0x800
+var volatile byte pin_0x900[176] at 0x900
+var volatile byte pin_0xA00[176] at 0xA00
+var volatile byte pin_0xB00[176] at 0xB00
+var volatile byte pin_0xC00[176] at 0xC00
+var volatile byte pin_0xD00[176] at 0xD00
+var volatile byte pin_0xE00[176] at 0xE00
+var volatile byte pin_0xEB0[176] at 0xEB0
+var byte big[200]
+
+pin_0x00[0] = 1
+pin_0x100[0] = 1
+pin_0x200[0] = 1
+pin_0x300[0] = 1
+pin_0x400[0] = 1
+pin_0x500[0] = 1
+pin_0x600[0] = 1
+pin_0x700[0] = 1
+pin_0x800[0] = 1
+pin_0x900[0] = 1
+pin_0xA00[0] = 1
+pin_0xB00[0] = 1
+pin_0xC00[0] = 1
+pin_0xD00[0] = 1
+pin_0xE00[0] = 1
+pin_0xEB0[0] = 1
+big[0] = 0x11
+big[199] = 0x22
+peek(big)
+regression_checkpoint()
+bump(big)
+_ck_w0 = big[0]
+_ck_w1 = big[199]
+regression_checkpoint()
+forever loop
+end loop

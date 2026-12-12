@@ -5,8 +5,8 @@
 --
 -- Description:
 --    Pins the byref view tag: a dynamic string and a pointer-to-string both
---    test _is_string() (payload, COUNT 2), while a byte-pointer actual
---    aliases its POINTEE and tests _is_byte() with COUNT 1.  Each call
+--    test _is_string(arr) (payload, COUNT 2), while a byte-pointer actual
+--    aliases its POINTEE and tests _is_byte(arr) with COUNT 1.  Each call
 --    selects only its own `_is_*` predicate in the same body.
 --
 -- ----------------------------------------------------------------------------
@@ -46,10 +46,10 @@ var volatile byte _r_cnt = 9
 procedure probe(byref in arr[]) is
    _p_str = 0
    _p_byte = 0
-   if _is_string() then
+   if _is_string(arr) then
       _p_str = 1
    end if
-   if _is_byte() then
+   if _is_byte(arr) then
       _p_byte = 1
    end if
    _p_cnt = byte(COUNT(arr))

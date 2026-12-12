@@ -1,0 +1,46 @@
+-- ----------------------------------------------------------------------------
+-- Title: 16F887 gpsim witness: string view + pointer above 0x100 (IRP)
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    The classic twin of the view+pointer guard, with the pointed-to byte at
+--    file address 0x120 so the linear branch must carry the pointer's ninth
+--    bit into STATUS<IRP>.  The string call writes the runtime map; the
+--    pointer call writes the LINEAR marker (count 0) and the walk copies the
+--    formal's pointer into the chunk-base scratch, whose high byte drives IRP
+--    in the done tail.
+--
+-- @gpsim_validate begin
+-- steps: 80000
+-- frequency_hz: auto
+-- expect byte v__ck_str 0x65
+-- expect byte v__ck_ptr 0x77
+-- expect byte v__check_step 1
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_16f887_device
+include regression
+pragma target string_heap_size 64
+
+var volatile byte _out = 0
+var volatile byte _ck_str = 0
+var volatile byte _ck_ptr = 0
+var byte b3 at 0x120
+
+procedure get(byref in arr[], byte in i) is
+   _out = arr[i]
+end procedure
+
+var string s
+var pointer p as var byte
+
+s = "hello"
+b3 = 0x77
+p is b3
+get(s, 1)
+_ck_str = _out
+regression_checkpoint()
+get(p, 0)
+_ck_ptr = _out

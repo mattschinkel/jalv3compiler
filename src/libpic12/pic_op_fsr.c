@@ -52,9 +52,13 @@
  *
  * The map belongs to the FORMAL, so a nested call to another procedure fills
  * its own formal's map and cannot disturb this one.
+ *
+ * This is the FSR0 (PIC18 / enhanced-midrange 14H) form; the classic 14-bit
+ * core has no FSR0 and takes pic_fsr_chunk_walk_emit_globals_classic, which
+ * mirrors this walk through _fsr/IRP.  The dispatcher below is the only entry.
  */
-static void pic_fsr_chunk_walk_emit_globals(pfile_t *pf, variable_t formal,
-    value_t idx, size_t offset)
+static void pic_fsr_chunk_walk_emit_globals_fsr0(pfile_t *pf,
+    variable_t formal, value_t idx, size_t offset)
 {
   variable_t map;
   boolean_t strview;
@@ -66,6 +70,9 @@ static void pic_fsr_chunk_walk_emit_globals(pfile_t *pf, variable_t formal,
   value_t ind;
   label_t loop;
   label_t done;
+  label_t linear_lbl = LABEL_NONE;
+  value_t pv = VALUE_NONE;
+  boolean_t linear = BOOLEAN_FALSE;
 
   long idx_const;
 
@@ -131,6 +138,19 @@ static void pic_fsr_chunk_walk_emit_globals(pfile_t *pf, variable_t formal,
   }
   loop = pfile_label_alloc(pf, 0);
   done = pfile_label_alloc(pf, 0);
+  linear = pic_var_openarray_formal_linear_get(formal);
+  if (linear) {
+    /* this formal can also be fed a raw pointer: a call site writes count 0
+     * and the walk must then address through the formal's pointer */
+    linear_lbl = pfile_label_alloc(pf, 0);
+    pv         = value_alloc(formal);
+    if (!pv) {
+      label_release(linear_lbl);
+      label_release(done);
+      label_release(loop);
+      return;
+    }
+  }
 
   /* t = idx + const offset */
   if (idx_const >= 0) {
@@ -173,6 +193,13 @@ static void pic_fsr_chunk_walk_emit_globals(pfile_t *pf, variable_t formal,
   pic_fsr0_load_addr(pf, variable_base_get(map, 0));
   pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, ind, 0, PIC_OPDST_W);
   pic_instr_append_f(pf, PIC_OPCODE_MOVWF, cnt, 0);
+  if (linear) {
+    /* count == 0 is the LINEAR marker: skip the base word and the chunk
+     * ladder, address from the pointer (t is still the bare index) */
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, cnt, 0, PIC_OPDST_W);
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSC, "_status", "_z");
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, linear_lbl);
+  }
   pic_instr_append_reg_d(pf, PIC_OPCODE_INCF, "_fsr0l", PIC_OPDST_F);
   /* INCF does not touch C -- it sets Z on wrap, which is the carry out of
    * the low byte.  Testing C here used whatever the previous instruction
@@ -280,6 +307,23 @@ static void pic_fsr_chunk_walk_emit_globals(pfile_t *pf, variable_t formal,
     pic_instr_append_n(pf, PIC_OPCODE_GOTO, loop);
   }
 
+  if (linear) {
+    pic_instr_append_label(pf, linear_lbl);
+    /* base = the formal's pointer; the done tail then computes ptr + t.
+     * Unlike the chunked path, t here is NOT reduced by the ladder, so a
+     * WIDE index must fold its high byte into the pointer before the low
+     * byte is added with carry. */
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, pv, 0, PIC_OPDST_W);
+    pic_instr_append_f(pf, PIC_OPCODE_MOVWF, base, 0);
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, pv, 1, PIC_OPDST_W);
+    pic_instr_append_f(pf, PIC_OPCODE_MOVWF, base, 1);
+    if (t_wide) {
+      pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, t, 1, PIC_OPDST_W);
+      pic_instr_append_f_d(pf, PIC_OPCODE_ADDWF, base, 1, PIC_OPDST_F);
+    }
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, done);
+    label_release(linear_lbl);
+  }
   pic_instr_append_label(pf, done);
   /* FSR0 = base + t */
   pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, base, 0, PIC_OPDST_W);
@@ -291,12 +335,332 @@ static void pic_fsr_chunk_walk_emit_globals(pfile_t *pf, variable_t formal,
   pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSC, "_status", "_c");
   pic_instr_append_reg_d(pf, PIC_OPCODE_INCF, "_fsr0h", PIC_OPDST_F);
 
+  if (linear) {
+    value_release(pv);
+  }
   label_release(done);
   label_release(loop);
   value_release(span);
   value_release(base);
   value_release(cnt);
   pic_var_temp_release(pf, t);
+}
+
+
+/* ------------------------------------------------------------------------
+ * CLASSIC 14-bit runtime walk: the twin of pic_fsr_chunk_walk_emit_globals_fsr0
+ * for the core that has one 8-bit FSR and the STATUS<IRP> ninth address bit
+ * instead of a 16-bit FSR0.
+ *
+ * Keep the loop and the index arithmetic in step with the FSR0 function; the
+ * differences are only the pointer mechanics:
+ *
+ *   _fsr/IRP = map; count = INDF++
+ *   [string view: base word = INDF++; pad = INDF++ ; t += base]
+ * loop:
+ *   base_lo = INDF++; base_hi = INDF++; span = INDF++
+ *   if (t < span) goto done
+ *   t -= span; if (--count) goto loop
+ * done:
+ *   _fsr = base_lo + t; IRP = base_hi bit0 | carry | t bit8
+ *
+ * The map is 1 + 3*count bytes (4 + 3*count for a string view) and its base is
+ * a compile-time address, so whether the pointer can cross a 0x100 page is
+ * decided here: a map that cannot cross pays a plain INCF, a map that can
+ * carries into IRP.
+ * ---------------------------------------------------------------------- */
+
+/* advance the map pointer (_fsr + STATUS<IRP>) by one byte.
+ *
+ * The 9-bit increment: the low byte wraps, the high bit (IRP) flips.  On a
+ * classic 14-bit part a GPR run never straddles a 0x100 page (the page
+ * boundary falls inside the per-bank SFR block, e.g. 0x100-0x10F), so the
+ * caller's statically computed `carry` is false in practice; the toggle is
+ * kept so the emitter stays correct if a part ever exposes a crossing run. */
+static void pic_fsr_classic_advance(pfile_t *pf, boolean_t carry)
+{
+  pic_instr_append_reg_d(pf, PIC_OPCODE_INCF, "_fsr", PIC_OPDST_F);
+  if (carry) {
+    label_t clr;
+    label_t cont;
+
+    clr  = pfile_label_alloc(pf, 0);
+    cont = pfile_label_alloc(pf, 0);
+    /* Z set = the low byte wrapped: toggle IRP */
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSC, "_status", "_z");
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, cont);
+    /* IRP 0 -> 1; IRP 1 -> 0 */
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSS, "_status", "_irp");
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, clr);
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BSF, "_status", "_irp");
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, cont);
+    pic_instr_append_label(pf, clr);
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BCF, "_status", "_irp");
+    pic_instr_append_label(pf, cont);
+    label_release(cont);
+    label_release(clr);
+  }
+}
+
+/* read one byte of the map through the current _fsr/IRP pointer */
+static void pic_fsr_classic_read(pfile_t *pf, value_t ind, value_t dst,
+    size_t ofs)
+{
+  pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, ind, 0, PIC_OPDST_W);
+  pic_instr_append_f(pf, PIC_OPCODE_MOVWF, dst, ofs);
+}
+
+static void pic_fsr_chunk_walk_emit_globals_classic(pfile_t *pf,
+    variable_t formal, value_t idx, size_t offset)
+{
+  variable_t      map;
+  variable_base_t mbase;
+  unsigned        msz;
+  boolean_t       strview;
+  boolean_t       carry;
+  unsigned        t_wide;
+  value_t         t;
+  value_t         cnt;
+  value_t         base;
+  value_t         span;
+  value_t         ind;
+  value_t         fsr;
+  label_t         loop;
+  label_t         done;
+  label_t         linear_lbl = LABEL_NONE;
+  value_t         pv = VALUE_NONE;
+  boolean_t       linear = BOOLEAN_FALSE;
+
+  long idx_const;
+
+  map = pic_var_openarray_formal_map_get(formal);
+  if ((VARIABLE_NONE == map)
+      || (VARIABLE_BASE_UNKNOWN == variable_base_get(map, 0))) {
+    return;
+  }
+  strview = pic_var_openarray_formal_strview_get(formal);
+  ind = pic_indirect_get(pf, PFILE_LOG_ERR, 0);
+  fsr = pic_fsr_get(pf);
+  {
+    variable_t gc;
+    variable_t gb;
+    variable_t gs;
+
+    if (!pic_var_chunk_walk_globals_get(pf, &gc, &gb, &gs)) {
+      return;
+    }
+    /* the FSR0 twin's width rule: a byte index gets the ONE-byte standard
+     * temp, which the caller's out-parameter staging reads back as the
+     * in-chunk offset */
+    if (!idx || value_is_const(idx)) {
+      unsigned long tot;
+
+      tot = offset + (idx ? (unsigned long) value_const_get(idx) : 0UL);
+      t_wide = (tot > 0xFFU) ? 1 : 0;
+      idx_const = (long) tot;
+    } else {
+      t_wide = ((pic_dynamic_index_byte_sz_get(idx) > 1) || (offset > 0xFFU))
+        ? 1 : 0;
+      idx_const = -1;
+    }
+    /* a string view indexes the heap through a base offset: the scratch
+     * must be wide when the heap is (offsets past byte 255) -- same rule
+     * as the FSR0 twin */
+    if (strview && !t_wide) {
+      value_t hv;
+
+      hv = pfile_value_find(pf, PFILE_LOG_NONE, "_string_heap_size");
+      if (hv) {
+        if (value_const_get(hv) > 255) {
+          t_wide = 1;
+        }
+        value_release(hv);
+      }
+    }
+    t    = pic_var_temp_get(pf, VARIABLE_DEF_FLAG_NONE, t_wide ? 2 : 1);
+    cnt  = value_alloc(gc);
+    base = value_alloc(gb);
+    span = value_alloc(gs);
+    if (!ind || !fsr || !t || !cnt || !base || !span) {
+      if (t)    { pic_var_temp_release(pf, t); }
+      if (cnt)  { value_release(cnt); }
+      if (base) { value_release(base); }
+      if (span) { value_release(span); }
+      if (fsr)  { value_release(fsr); }
+      return;
+    }
+  }
+  loop = pfile_label_alloc(pf, 0);
+  done = pfile_label_alloc(pf, 0);
+  linear = pic_var_openarray_formal_linear_get(formal);
+  if (linear) {
+    linear_lbl = pfile_label_alloc(pf, 0);
+    pv         = value_alloc(formal);
+    if (!pv) {
+      label_release(linear_lbl);
+      label_release(done);
+      label_release(loop);
+      return;
+    }
+  }
+
+  /* t = idx + const offset */
+  if (idx_const >= 0) {
+    unsigned long tot;
+
+    tot = (unsigned long) idx_const;
+    pic_instr_append_w_kn(pf, PIC_OPCODE_MOVLW, (unsigned) (tot & 0xFF));
+    pic_instr_append_f(pf, PIC_OPCODE_MOVWF, t, 0);
+    if (t_wide) {
+      pic_instr_append_w_kn(pf, PIC_OPCODE_MOVLW,
+          (unsigned) ((tot >> 8) & 0xFF));
+      pic_instr_append_f(pf, PIC_OPCODE_MOVWF, t, 1);
+    }
+  } else {
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, idx, 0, PIC_OPDST_W);
+    pic_instr_append_f(pf, PIC_OPCODE_MOVWF, t, 0);
+    if (t_wide) {
+      if (pic_dynamic_index_byte_sz_get(idx) > 1) {
+        pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, idx, 1, PIC_OPDST_W);
+        pic_instr_append_f(pf, PIC_OPCODE_MOVWF, t, 1);
+      } else {
+        pic_instr_append_f(pf, PIC_OPCODE_CLRF, t, 1);
+      }
+    }
+    if (offset) {
+      pic_instr_append_w_kn(pf, PIC_OPCODE_MOVLW, (unsigned) (offset & 0xFF));
+      pic_instr_append_f_d(pf, PIC_OPCODE_ADDWF, t, 0, PIC_OPDST_F);
+      pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSC, "_status", "_c");
+      pic_instr_append_f_d(pf, PIC_OPCODE_INCF, t, 1, PIC_OPDST_F);
+    }
+  }
+  /* _fsr/IRP = map; the page-crossing test uses the map's placement */
+  mbase = variable_base_get(map, 0);
+  msz   = (unsigned) variable_sz_get(map);
+  carry = (boolean_t) ((((unsigned) mbase & 0xFFU) + msz) > 0x100U);
+  pic_instr_append_w_kn(pf, PIC_OPCODE_MOVLW, (unsigned) (mbase & 0xFF));
+  pic_instr_append_f(pf, PIC_OPCODE_MOVWF, fsr, 0);
+  pic_instr_append_reg_flag(pf,
+      (mbase & 0x100U) ? PIC_OPCODE_BSF : PIC_OPCODE_BCF, "_status", "_irp");
+  /* count = INDF++ */
+  pic_fsr_classic_read(pf, ind, cnt, 0);
+  pic_fsr_classic_advance(pf, carry);
+  if (linear) {
+    /* count == 0 is the LINEAR marker: address from the formal's pointer */
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, cnt, 0, PIC_OPDST_W);
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSC, "_status", "_z");
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, linear_lbl);
+  }
+  if (strview) {
+    /* base word at [1..2], pad at [3]; entries start at +4 */
+    pic_fsr_classic_read(pf, ind, base, 0);
+    pic_fsr_classic_advance(pf, carry);
+    pic_fsr_classic_read(pf, ind, base, 1);
+    pic_fsr_classic_advance(pf, carry);
+    pic_fsr_classic_advance(pf, carry);
+    /* t += base: the low add always; the high half only for a wide scratch
+     * (a small heap's payload offsets fit one byte) */
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, base, 0, PIC_OPDST_W);
+    pic_instr_append_f_d(pf, PIC_OPCODE_ADDWF, t, 0, PIC_OPDST_F);
+    if (t_wide) {
+      pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSC, "_status", "_c");
+      pic_instr_append_f_d(pf, PIC_OPCODE_INCF, t, 1, PIC_OPDST_F);
+      pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, base, 1, PIC_OPDST_W);
+      pic_instr_append_f_d(pf, PIC_OPCODE_ADDWF, t, 1, PIC_OPDST_F);
+    }
+  }
+
+  pic_instr_append_label(pf, loop);
+  pic_fsr_classic_read(pf, ind, base, 0);
+  pic_fsr_classic_advance(pf, carry);
+  pic_fsr_classic_read(pf, ind, base, 1);
+  pic_fsr_classic_advance(pf, carry);
+  pic_fsr_classic_read(pf, ind, span, 0);
+  pic_fsr_classic_advance(pf, carry);
+  /* t < span ?  A WIDE scratch compares and subtracts 16-bit: spans are
+   * <= 255 (the fill splits larger runs), so a non-zero high byte already
+   * decides "not in this chunk" and the subtract borrows into it. */
+  if (t_wide) {
+    label_t ge;
+
+    ge = pfile_label_alloc(pf, 0);
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, t, 1, PIC_OPDST_W);
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSS, "_status", "_z");
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, ge);
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, span, 0, PIC_OPDST_W);
+    pic_instr_append_f_d(pf, PIC_OPCODE_SUBWF, t, 0, PIC_OPDST_W);
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSS, "_status", "_c");
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, done);
+    pic_instr_append_label(pf, ge);
+    /* next chunk: t -= span (16-bit); if (--count) loop */
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, span, 0, PIC_OPDST_W);
+    pic_instr_append_f_d(pf, PIC_OPCODE_SUBWF, t, 0, PIC_OPDST_F);
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSS, "_status", "_c");
+    pic_instr_append_f_d(pf, PIC_OPCODE_DECF, t, 1, PIC_OPDST_F);
+    pic_instr_append_f_d(pf, PIC_OPCODE_DECFSZ, cnt, 0, PIC_OPDST_F);
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, loop);
+    label_release(ge);
+  } else {
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, span, 0, PIC_OPDST_W);
+    pic_instr_append_f_d(pf, PIC_OPCODE_SUBWF, t, 0, PIC_OPDST_W);
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSS, "_status", "_c");
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, done);
+    /* next chunk: t -= span; if (--count) loop */
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, span, 0, PIC_OPDST_W);
+    pic_instr_append_f_d(pf, PIC_OPCODE_SUBWF, t, 0, PIC_OPDST_F);
+    pic_instr_append_f_d(pf, PIC_OPCODE_DECFSZ, cnt, 0, PIC_OPDST_F);
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, loop);
+  }
+
+  if (linear) {
+    pic_instr_append_label(pf, linear_lbl);
+    /* base = the formal's pointer; the done tail then computes ptr + t */
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, pv, 0, PIC_OPDST_W);
+    pic_instr_append_f(pf, PIC_OPCODE_MOVWF, base, 0);
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, pv, 1, PIC_OPDST_W);
+    pic_instr_append_f(pf, PIC_OPCODE_MOVWF, base, 1);
+    pic_instr_append_n(pf, PIC_OPCODE_GOTO, done);
+    label_release(linear_lbl);
+  }
+  pic_instr_append_label(pf, done);
+  /* _fsr = base_lo + t; IRP = base_hi bit0 | carry | t bit8 (a valid data
+   * address cannot be both past 0x100 and carry out of the low add) */
+  pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, t, 0, PIC_OPDST_W);
+  pic_instr_append_f_d(pf, PIC_OPCODE_ADDWF, base, 0, PIC_OPDST_W);
+  pic_instr_append_f(pf, PIC_OPCODE_MOVWF, fsr, 0);
+  pic_instr_append_reg_flag(pf, PIC_OPCODE_BCF, "_status", "_irp");
+  pic_instr_append_f_bn(pf, PIC_OPCODE_BTFSC, base, 1, 0);
+  pic_instr_append_reg_flag(pf, PIC_OPCODE_BSF, "_status", "_irp");
+  if (t_wide) {
+    pic_instr_append_f_d(pf, PIC_OPCODE_MOVF, t, 1, PIC_OPDST_W);
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSS, "_status", "_z");
+    pic_instr_append_reg_flag(pf, PIC_OPCODE_BSF, "_status", "_irp");
+  }
+  pic_instr_append_reg_flag(pf, PIC_OPCODE_BTFSC, "_status", "_c");
+  pic_instr_append_reg_flag(pf, PIC_OPCODE_BSF, "_status", "_irp");
+
+  if (linear) {
+    value_release(pv);
+  }
+  label_release(done);
+  label_release(loop);
+  value_release(span);
+  value_release(base);
+  value_release(cnt);
+  value_release(fsr);
+  pic_var_temp_release(pf, t);
+}
+
+/* the runtime-map walk: FSR0 on PIC18/14H, _fsr/IRP on the classic 14-bit
+ * core (12-bit has no indirect addressing and never gets a runtime map) */
+static void pic_fsr_chunk_walk_emit_globals(pfile_t *pf, variable_t formal,
+    value_t idx, size_t offset)
+{
+  if (pic_is_14bit(pf)) {
+    pic_fsr_chunk_walk_emit_globals_classic(pf, formal, idx, offset);
+    return;
+  }
+  pic_fsr_chunk_walk_emit_globals_fsr0(pf, formal, idx, offset);
 }
 
 

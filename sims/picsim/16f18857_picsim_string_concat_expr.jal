@@ -1,0 +1,73 @@
+-- ------------------------------------------------------
+-- Title: 16F18857 picsim witness — `&` decides on the operand types, not the side
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The operator-time concatenation decision: `5 & "a"` (numeric first)
+--    is a concatenation in an initializer and in a const initializer, a
+--    fixed-only chain in a relation needs no heap, and pure numeric `&`
+--    (including the `(a == 1) & (b == 2)` idiom) stays a bitwise AND.
+--
+--    No `string_heap_size` pragma is present: every string here is fixed
+--    or const, so the chain results are fixed cells.
+--
+-- @picsim_validate begin
+--
+-- steps: 6000000
+-- expect byte v_s1_0 53
+-- expect byte v_s1_1 97
+-- expect byte v_c1_0 53
+-- expect byte v_c1_1 97
+-- expect byte v_eq 1
+-- expect byte v_andv 0
+-- expect byte v_both 1
+-- expect byte v__check_step 1
+--
+-- @picsim_validate end
+--
+-- ------------------------------------------------------
+
+include regression_16f18857_device
+
+alias led is pin_A0
+pin_A0_direction = OUTPUT
+
+include regression
+
+var string[4] S1 = 5 & "a"
+const string C1 = 5 & "a"
+var string[8] F1 = "abb"
+var string[8] F2 = "bb"
+
+var volatile byte s1_0 = 0
+var volatile byte s1_1 = 0
+var volatile byte c1_0 = 0
+var volatile byte c1_1 = 0
+var volatile byte eq = 0
+var volatile byte andv = 1 & 2
+var volatile byte both = 0
+
+procedure _run() is
+   regression_begin_run()
+   s1_0 = S1[0]
+   s1_1 = S1[1]
+   c1_0 = C1[0]
+   c1_1 = C1[1]
+   if F1 == "a" & F2 then
+      eq = 1
+   end if
+   if (1 == 1) & (2 == 2) then
+      both = 1
+   end if
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+led = low
+
+forever loop
+end loop

@@ -13,16 +13,20 @@
       <title>byref type predicates</title>
 
       <p>The <codeph>_is_*()</codeph> family is built in: each predicate
-      tests the hidden type tag of a byref formal and returns a
-      <codeph>bit</codeph>. The set is
-      <codeph>_is_byte()</codeph>, <codeph>_is_word()</codeph>,
-      <codeph>_is_dword()</codeph>, <codeph>_is_qword()</codeph>,
-      <codeph>_is_oword()</codeph>, <codeph>_is_float()</codeph>, their
-      signed <codeph>_is_s*()</codeph> forms, the kind tests
-      <codeph>_is_string()</codeph> and <codeph>_is_array()</codeph>, and the
-      matching <codeph>_is_*_array()</codeph> element tests. A pointer actual
+      reports the type of its one argument and returns a <codeph>bit</codeph>.
+      A byref formal is tested through its hidden runtime tag (its type is the
+      caller's view), while any other value whose type is known at compile
+      time folds to a constant — so a predicate works on a variable,
+      constant or literal anywhere in the program, as in
+      <codeph>_is_byte(a)</codeph>. The set is
+      <codeph>_is_byte</codeph>, <codeph>_is_word</codeph>,
+      <codeph>_is_dword</codeph>, <codeph>_is_qword</codeph>,
+      <codeph>_is_oword</codeph>, <codeph>_is_float</codeph>, their
+      signed <codeph>_is_s*</codeph> forms, the kind tests
+      <codeph>_is_string</codeph> and <codeph>_is_array</codeph>, and the
+      matching <codeph>_is_*_array</codeph> element tests. A pointer value
       is tested by its pointee type (a byte pointer by
-      <codeph>_is_byte()</codeph>); there is no pointer-kind predicate.</p>
+      <codeph>_is_byte(a)</codeph>); there is no pointer-kind predicate.</p>
 
       <p>The full predicate table and the byref syntax are in
       <xref href="byref.dita"/>.</p>

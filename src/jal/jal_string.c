@@ -1232,6 +1232,13 @@ static value_t jal_string_parse_operand(pfile_t *pf);
 static boolean_t jal_string_is_numeric_value(value_t val);
 static value_t jal_string_chain_item_resolve(pfile_t *pf, value_t item,
     value_t *len);
+/* effective text length of any string source (dynamic field, const scan,
+ * fixed runtime scan); see the definition for the exact rules */
+static value_t jal_string_text_len_emit(pfile_t *pf, value_t src);
+static value_t jal_string_fixed_cell_get(pfile_t *pf, variable_sz_t cap,
+    const char *prefix);
+static void jal_string_fixed_concat_emit(pfile_t *pf, value_t dst,
+    value_t *items, size_t item_ct);
 static value_t jal_string_number_source_emit(pfile_t *pf, value_t v,
     value_t *len_out);
 value_t jal_string_concat_chain_emit(pfile_t *pf, value_t first);
@@ -3206,16 +3213,45 @@ static void jal_string_allocate_emit(pfile_t *pf, value_t dst, value_t len,
       BOOLEAN_TRUE, 0, 0);
 }
 
+/* Text length of a compile-time string source: the index of the first zero
+ * byte within its array count.  A literal is tight (count == text length),
+ * but a declared `const string[N]` is zero padded, and the padding is not
+ * text.  No data (a synthesized value) falls back to the count. */
+static variable_ct_t jal_string_const_text_len_get(value_t src)
+{
+  variable_t      var;
+  const unsigned char *data;
+  variable_ct_t   ct;
+  variable_ct_t   ii;
+
+  ct = value_ct_get(src);
+  var = value_variable_get(src);
+  data = var ? (const unsigned char *) variable_data_get(var) : 0;
+  if (!data) {
+    return ct;
+  }
+  for (ii = 0; ii < ct; ii++) {
+    if (0 == data[ii]) {
+      return ii;
+    }
+  }
+  return ct;
+}
+
 static value_t jal_string_source_length_snapshot_get(pfile_t *pf, value_t src)
 {
   value_t len;
   value_t snap;
 
-  if (jal_string_is_dynamic(src) || jal_string_pointer_is(src)) {
-    len = jal_string_length_value_get(pf, src);
-  } else {
-    len = jal_string_index_const_get(pf, value_ct_get(src));
+  len = jal_string_text_len_emit(pf, src);
+  if (!len) {
+    return len;
   }
+  if (!jal_string_is_dynamic(src) && !jal_string_pointer_is(src)) {
+    /* const text count / fixed runtime scan: already a frozen value */
+    return len;
+  }
+  /* dynamic: freeze the handle's length field before a reallocation */
   snap = jal_string_temp_index_get(pf);
   jal_string_assign_value(pf, snap, len);
   value_release(len);
@@ -3611,7 +3647,12 @@ static value_t jal_string_parse_operand_log(pfile_t *pf, pfile_log_t plog)
   boolean_t neg_lit;
 
   neg_lit = BOOLEAN_FALSE;
-  if (jal_token_is_identifier(pf)) {
+  if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "(")) {
+    /* A parenthesized expression as a chain/assignment operand:
+     * `s = (5 & "a")`, `s = 5 & (t)`, `s == (5 & "a")`.  The
+     * expression parser consumes the whole `( ... )` and stops there. */
+    val = jal_parse_expr(pf);
+  } else if (jal_token_is_identifier(pf)) {
     val = jal_parse_value(pf, JAL_PARSE_VALUE_TYPE_RVALUE);
   } else {
     if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "-")) {
@@ -3691,6 +3732,11 @@ value_t jal_string_relation_operand_probe(pfile_t *pf)
 {
   if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "-")) {
     return VALUE_NONE;   /* a unary minus needs the expression path */
+  }
+  if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "(")) {
+    return VALUE_NONE;   /* a parenthesized expression is not one value
+                          * for the deferral; the ordinary expression
+                          * machinery handles it */
   }
   return jal_string_parse_operand_log(pf, PFILE_LOG_NONE);
 }
@@ -5258,11 +5304,106 @@ numfail:
 
 /* General expression position (stage 1 of the generalized `&` plan):
  * `first` is an already-parsed string source; consume further
- * `& operand` tokens and evaluate the whole chain into a compiler-
- * generated heap temp, which then behaves like any `var string` value
- * (comparison operands, procedure arguments, ...).  Takes ownership of
- * `first`; the caller must not release it.  Returns the locked temp,
- * or VALUE_NONE on error. */
+ * `& operand` tokens and evaluate the whole chain.  An all-const chain
+ * folds to one const text (no heap); otherwise the result is a
+ * compiler-generated heap temp which behaves like any `var string`
+ * value (comparison operands, procedure arguments, ...).  Takes
+ * ownership of `first`; the caller must not release it.  Returns the
+ * locked value, or VALUE_NONE on error. */
+
+/* All-const chain: build one const text from the item bytes.  Returns a
+ * value owned by the caller, or VALUE_NONE when any item is runtime (the
+ * caller then uses the fixed/heap path).  Every const item is an array
+ * with data; the length is the effective text count, so zero padding is
+ * not copied. */
+static value_t jal_string_chain_fold(pfile_t *pf, value_t *items,
+    value_t *lens, size_t item_ct)
+{
+  char    *buf;
+  size_t   total;
+  size_t   ofs;
+  size_t   ii;
+  value_t  folded;
+
+  total = 0;
+  for (ii = 0; ii < item_ct; ii++) {
+    if (!value_is_const(items[ii]) || !value_is_const(lens[ii])) {
+      return VALUE_NONE;
+    }
+    total += (size_t) value_const_get(lens[ii]);
+  }
+  buf = MALLOC(total ? total : 1U);
+  if (!buf) {
+    pfile_log_syserr(pf, ENOMEM);
+    return VALUE_NONE;
+  }
+  ofs = 0;
+  for (ii = 0; ii < item_ct; ii++) {
+    variable_t           var;
+    const unsigned char *data;
+    size_t               len;
+    size_t               ct;
+
+    len = (size_t) value_const_get(lens[ii]);
+    var = value_variable_get(items[ii]);
+    data = var ? (const unsigned char *) variable_data_get(var) : 0;
+    ct = (size_t) value_ct_get(items[ii]);
+    if (!data || (len > ct)) {
+      FREE(buf);
+      return VALUE_NONE;
+    }
+    memcpy(buf + ofs, data, len);
+    ofs += len;
+  }
+  folded = jal_string_text_const(pf, "chain", buf, (unsigned) total);
+  FREE(buf);
+  return folded;
+}
+
+/* The result kind promotion for a concatenation (the design's §5):
+ *   all const                -> one const text (fold)
+ *   any dynamic/pointer item -> dynamic heap cell
+ *   otherwise                -> fixed cell, capacity = sum of the operands'
+ * Returns a value owned by the caller, or VALUE_NONE on allocation
+ * failure.  `lens` are the effective text lengths (used by the heap copy). */
+static value_t jal_string_concat_values_emit(pfile_t *pf, value_t *items,
+    value_t *lens, size_t item_ct)
+{
+  value_t        result;
+  variable_sz_t  cap;
+  boolean_t      dynamic;
+  size_t         ii;
+
+  result = jal_string_chain_fold(pf, items, lens, item_ct);
+  if (result) {
+    return result;
+  }
+  dynamic = BOOLEAN_FALSE;
+  cap = 0;
+  for (ii = 0; ii < item_ct; ii++) {
+    if (jal_string_is_dynamic(items[ii]) || jal_string_pointer_is(items[ii])) {
+      dynamic = BOOLEAN_TRUE;
+    } else if (value_is_const(items[ii])) {
+      cap += (variable_sz_t) jal_string_const_text_len_get(items[ii]);
+    } else {
+      cap += (variable_sz_t) value_ct_get(items[ii]);
+    }
+  }
+  if (!dynamic && (cap <= 255U)) {
+    result = jal_string_fixed_cell_get(pf, cap ? cap : 1U, "cat");
+    if (result) {
+      jal_string_fixed_concat_emit(pf, result, items, item_ct);
+      return result;
+    }
+    return VALUE_NONE;
+  }
+  result = jal_string_chain_var_get(pf);
+  if (result) {
+    jal_string_concat_emit(pf, result, items, lens, item_ct);
+  }
+  return result;
+}
+
 value_t jal_string_concat_chain_emit(pfile_t *pf, value_t first)
 {
   value_t  *items;
@@ -5337,9 +5478,8 @@ value_t jal_string_concat_chain_emit(pfile_t *pf, value_t first)
   } while (BOOLEAN_TRUE);
 
   if (ok && item_ct) {
-    temp = jal_string_chain_var_get(pf);
+    temp = jal_string_concat_values_emit(pf, items, lens, item_ct);
     if (temp) {
-      jal_string_concat_emit(pf, temp, items, lens, item_ct);
       value_lock(temp);
     } else {
       pfile_log_syserr(pf, ENOMEM);
@@ -5359,10 +5499,55 @@ value_t jal_string_concat_chain_emit(pfile_t *pf, value_t first)
   return temp;
 }
 
-/* Effective text length of one concat/assign operand as a runtime value:
- * heap dynamic -> handle length field; const literal -> compile-time count;
- * fixed variable -> runtime scan to the first zero byte, capped at capacity. */
-static value_t jal_string_fixed_operand_len_emit(pfile_t *pf, value_t src)
+/* Operator-time `&` (pfile_cmd_op_add): the parser reaches here when the
+ * left operand did not start an eager chain, i.e. a numeric first operand
+ * (`5 & s`).  If either operand is a string the operator is a
+ * concatenation; otherwise return VALUE_NONE and the numeric AND runs.
+ * Returns a value owned by the caller. */
+value_t jal_string_expr_concat_emit(pfile_t *pf, value_t left, value_t right)
+{
+  value_t items[2];
+  value_t lens[2];
+  value_t result;
+  value_t clone;
+  size_t  ii;
+
+  if (!jal_string_is_source(left) && !jal_string_is_source(right)) {
+    return VALUE_NONE;
+  }
+  items[0] = VALUE_NONE;
+  items[1] = VALUE_NONE;
+  lens[0] = VALUE_NONE;
+  lens[1] = VALUE_NONE;
+  clone = value_clone(left);
+  if (clone) {
+    items[0] = jal_string_chain_item_resolve(pf, clone, &lens[0]);
+  }
+  clone = value_clone(right);
+  if (clone) {
+    items[1] = jal_string_chain_item_resolve(pf, clone, &lens[1]);
+  }
+  result = VALUE_NONE;
+  if (items[0] && items[1]) {
+    result = jal_string_concat_values_emit(pf, items, lens, 2);
+  }
+  for (ii = 0; ii < 2; ii++) {
+    value_release(lens[ii]);
+    value_release(items[ii]);
+  }
+  return result;
+}
+
+/* Effective text length of one string source as a value:
+ *   heap dynamic / string pointer -> handle length field (runtime);
+ *   const text                   -> first zero within the array (compile time);
+ *   fixed variable               -> runtime scan to the first zero byte,
+ *                                   capped at the capacity.
+ * This is the one length rule for chains, relations and both concat
+ * destinations; using the array count for the const/fixed kinds copies the
+ * zero padding as if it were text (the D1-D3 defects in
+ * docs/designs/string_promotion_20261210.md). */
+static value_t jal_string_text_len_emit(pfile_t *pf, value_t src)
 {
   label_t loop_lbl;
   label_t done_lbl;
@@ -5373,11 +5558,12 @@ static value_t jal_string_fixed_operand_len_emit(pfile_t *pf, value_t src)
   value_t  cap;
   value_t  byte;
 
-  if (jal_string_is_dynamic(src)) {
+  if (jal_string_is_dynamic(src) || jal_string_pointer_is(src)) {
     return jal_string_length_value_get(pf, src);
   }
   if (value_is_const(src)) {
-    return jal_string_index_const_get(pf, value_ct_get(src));
+    return jal_string_index_const_get(pf,
+        jal_string_const_text_len_get(src));
   }
   loop_lbl = pfile_label_alloc(pf, 0);
   done_lbl = pfile_label_alloc(pf, 0);
@@ -5409,6 +5595,12 @@ static value_t jal_string_fixed_operand_len_emit(pfile_t *pf, value_t src)
   label_release(done_lbl);
   label_release(loop_lbl);
   return len;
+}
+
+/* the fixed-destination copy paths keep the local name */
+static value_t jal_string_fixed_operand_len_emit(pfile_t *pf, value_t src)
+{
+  return jal_string_text_len_emit(pf, src);
 }
 
 /* copy len bytes of src into dst at dst-base ofs */
@@ -5549,6 +5741,83 @@ static void jal_string_fixed_assignment_emit(pfile_t *pf, value_t dst,
   label_release(ok_lbl);
 }
 
+/* Declaration/initializer store: a fixed destination uses the fixed copy
+ * (text length, zero fill), a dynamic one the handle assign.  A CONST
+ * source is left to the caller's aggregate assign: that copy is emitted
+ * with the back end's const-table addressing (a front-end element walk
+ * would need a lookup label an unnamed initializer constant does not
+ * have).  Returns TRUE when the store was lowered here. */
+boolean_t jal_string_initializer_store_emit(pfile_t *pf, value_t dst,
+    value_t src)
+{
+  if (jal_string_is_dynamic(dst)) {
+    return jal_string_assignment_emit(pf, dst, src);
+  }
+  if (value_is_const(src)) {
+    /* fixed destination: let the caller's aggregate assign copy the const
+     * data (the back end's const-table addressing) */
+    return BOOLEAN_FALSE;
+  }
+  if (jal_string_is_fixed(dst)) {
+    jal_string_fixed_assignment_emit(pf, dst, src);
+    return BOOLEAN_TRUE;
+  }
+  return BOOLEAN_FALSE;
+}
+
+/* a fresh compiler-owned fixed-capacity string cell (mutable scratch) */
+static value_t jal_string_fixed_cell_get(pfile_t *pf, variable_sz_t cap,
+    const char *prefix)
+{
+  static unsigned seq;
+  char            name[32];
+  variable_def_t  bdef;
+  variable_def_t  adef;
+  variable_t      var;
+  value_t         val;
+
+  bdef = jal_string_byte_def_alloc(VARIABLE_DEF_FLAG_NONE);
+  adef = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY,
+      VARIABLE_DEF_FLAG_STRING, 0);
+  val = VALUE_NONE;
+  if (!bdef || !adef
+      || (RESULT_OK != variable_def_member_add(adef, 0, bdef, cap))) {
+    if (adef) {
+      variable_def_free(adef);
+    } else if (bdef) {
+      variable_def_free(bdef);
+    }
+    return VALUE_NONE;
+  }
+  sprintf(name, "_string_%s%u", prefix, seq);
+  seq++;
+  if (RESULT_OK != pfile_variable_alloc(pf, PFILE_VARIABLE_ALLOC_GLOBAL,
+      name, adef, VARIABLE_NONE, &var)) {
+    variable_def_free(adef);
+    return VALUE_NONE;
+  }
+  val = value_alloc(var);
+  variable_release(var);
+  return val;
+}
+
+/* same object: the concat copies in place, so an item that IS the
+ * destination must be read before the first copy overwrites it */
+static boolean_t jal_string_values_alias(value_t a, value_t b)
+{
+  variable_t va;
+  variable_t vb;
+
+  if (!a || !b) {
+    return BOOLEAN_FALSE;
+  }
+  va = value_variable_get(a);
+  vb = value_variable_get(b);
+  return (va && vb && (va == vb)
+      && !value_baseofs_get(a) && !value_baseofs_get(b))
+    ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+}
+
 /* dst = items[0] & items[1] & ... ; overflow leaves dst unchanged */
 static void jal_string_fixed_concat_emit(pfile_t *pf, value_t dst,
     value_t *items, size_t item_ct)
@@ -5556,6 +5825,8 @@ static void jal_string_fixed_concat_emit(pfile_t *pf, value_t dst,
   label_t done_lbl;
   label_t fits_lbl;
   value_t *lens;
+  value_t *use;
+  value_t *staged;
   value_t  total;
   value_t  offset;
   value_t  cap;
@@ -5571,8 +5842,13 @@ static void jal_string_fixed_concat_emit(pfile_t *pf, value_t dst,
     return;
   }
   lens = MALLOC(item_ct * sizeof(*lens));
-  if (!lens) {
+  use = MALLOC(item_ct * sizeof(*use));
+  staged = MALLOC(item_ct * sizeof(*staged));
+  if (!lens || !use || !staged) {
     pfile_log_syserr(pf, ENOMEM);
+    FREE(lens);
+    FREE(use);
+    FREE(staged);
     return;
   }
   done_lbl = pfile_label_alloc(pf, 0);
@@ -5589,7 +5865,18 @@ static void jal_string_fixed_concat_emit(pfile_t *pf, value_t dst,
   all_const = BOOLEAN_TRUE;
   total_const = 0;
   for (ii = 0; ii < item_ct; ii++) {
-    lens[ii] = jal_string_fixed_operand_len_emit(pf, items[ii]);
+    staged[ii] = VALUE_NONE;
+    use[ii] = items[ii];
+    /* The copy is in place: an item that is the destination itself must be
+     * read before the first copy overwrites it (`f = "A" & "B" & f`). */
+    if (jal_string_values_alias(dst, items[ii])) {
+      staged[ii] = jal_string_fixed_cell_get(pf, value_ct_get(dst), "self");
+      if (staged[ii]) {
+        jal_string_fixed_assignment_emit(pf, staged[ii], items[ii]);
+        use[ii] = staged[ii];
+      }
+    }
+    lens[ii] = jal_string_fixed_operand_len_emit(pf, use[ii]);
     if (value_is_const(lens[ii])) {
       total_const += (variable_const_t) value_const_get(lens[ii]);
     } else {
@@ -5617,7 +5904,7 @@ static void jal_string_fixed_concat_emit(pfile_t *pf, value_t dst,
   pfile_cmd_label_add(pf, fits_lbl);
   jal_string_assign_value(pf, offset, zero_const);
   for (ii = 0; ii < item_ct; ii++) {
-    jal_string_fixed_copy_at_emit(pf, dst, items[ii], lens[ii], offset);
+    jal_string_fixed_copy_at_emit(pf, dst, use[ii], lens[ii], offset);
     pfile_cmd_op_add(pf, OPERATOR_ADD, &offset, offset, lens[ii]);
   }
   jal_string_fixed_zero_fill_emit(pf, dst, offset);
@@ -5634,7 +5921,10 @@ static void jal_string_fixed_concat_emit(pfile_t *pf, value_t dst,
   label_release(done_lbl);
   for (ii = 0; ii < item_ct; ii++) {
     value_release(lens[ii]);
+    value_release(staged[ii]);
   }
+  FREE(staged);
+  FREE(use);
   FREE(lens);
 }
 
@@ -5780,7 +6070,8 @@ boolean_t jal_string_assignment_emit(pfile_t *pf, value_t dst, value_t src)
       jal_string_heap_use_copy_note(pf, dst, src);
     }
   } else {
-    len = jal_string_index_const_get(pf, value_ct_get(src));
+    /* const/fixed source: the effective text length, not the capacity */
+    len = jal_string_text_len_emit(pf, src);
     if (!jal_string_forwarder_body_p(pf, "string_assign")) {
       jal_string_heap_use_note(dst, len);
     }

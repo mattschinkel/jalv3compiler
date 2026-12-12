@@ -1,0 +1,51 @@
+-- ----------------------------------------------------------------------------
+-- Title: 16F18857 picsim witness: one byref formal fed a string view AND a pointer
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    A byref array formal serves a dynamic string (payload VIEW) and a plain
+--    pointer actual in the same program, and INDEXES the formal in both
+--    calls.  A view-only mechanism would leave the pointer call walking the
+--    string view's map; the runtime map therefore carries a LINEAR marker
+--    (count 0) at pointer call sites and the walk addresses through the
+--    formal's pointer for that call.
+--
+--    `get(s,1)` must read the payload's 'e' (0x65); `get(p,0)` must read the
+--    pointed-to byte b3 = 0x33.  This is the shape that used to be refused
+--    ("an open-array parameter bound to a string cannot be passed on")
+--    once the small-heap string became a view.
+--
+-- @picsim_validate begin
+--
+-- expect byte v__ck_str 0x65
+-- expect byte v__ck_ptr 0x33
+-- expect byte v__check_step 1
+--
+-- @picsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_16f18857_device
+include regression
+pragma target string_heap_size 64
+
+var volatile byte _ck_str = 0
+var volatile byte _ck_ptr = 0
+var volatile byte _out = 0
+
+procedure get(byref in arr[], byte in i) is
+   _out = arr[i]
+end procedure
+
+var string s
+var byte b3
+var pointer p as var byte
+
+s = "hello"
+b3 = 0x33
+p is b3
+get(s, 1)
+_ck_str = _out
+regression_checkpoint()
+get(p, 0)
+_ck_ptr = _out

@@ -148,6 +148,32 @@ run_sh byref_is_full_set          unit-tests/test_byref_is_full_set.sh "$CC"
 # A pointer actual with a wider numeric/float pointee passes through the
 # byref byte view; uniform calls fold the tag.
 run_sh byref_ptr_wide            unit-tests/test_byref_ptr_wide.sh "$CC"
+# A BANKED array actual for a byref formal must hand the formal the actual's
+# chunk map.  The actual is a `_byrefargN` VIEW whose map lives on its master,
+# so a copy that looked the map up by the view found nothing and the
+# placement's propagation fixpoint spun forever (`big[97+]` on 16F877).
+# docs/fixes/2026/fix_byref_banked_array_hang_20261209.md
+run_sh byref_banked_actual       unit-tests/test_byref_banked_actual.sh "$CC"
+# A formal serving two different banked layouts walks a runtime chunk map.
+# The walk was FSR0-only (PIC18/14H), so the classic 14-bit cores emitted
+# `_fsr0l`/`_fsr0h` and failed; they now walk through _fsr/IRP, and a
+# string-view map is sized for its 4-byte header.
+# docs/fixes/2026/fix_classic_runtime_chunkmap_20261210.md
+run_sh classic_runtime_chunkmap  unit-tests/test_classic_runtime_chunkmap.sh "$CC"
+# A dynamic string with a <= 64-byte heap passed to a classic 14-bit ARRAY
+# formal must be handed over as the payload VIEW, not a bare pointer: a pointer
+# carries no layout, so a callee that also serves a banked array addressed it
+# linearly (silent wrong byte).  Also pins the string-view map sizing and the
+# "differing single-chunk layouts still need a runtime map" rule.
+# docs/fixes/2026/fix_string_banked_smallheap_classic_20261210.md
+run_sh string_banked_smallheap   unit-tests/test_string_banked_smallheap.sh "$CC"
+# A chunked USER ARRAY and a plain POINTER fed to ONE byref array formal: the
+# pointer actual sets PTR_LOOKUP on the shared formal, and the element access
+# used to take the pointer-class linear path (the array call crossed its bank
+# runs).  A formal with a runtime chunk map now routes to the walk; the pointer
+# call walks the map's count-0 LINEAR marker.
+# docs/fixes/2026/fix_array_pointer_formal_20261210.md
+run_sh array_pointer_formal    unit-tests/test_array_pointer_formal.sh "$CC"
 # Core x feature matrix: the tag / masked-predicate / logical folds are
 # policy, not a classic-PIC pass -- they are registered once in the pfile
 # vectors and must fire on 12/14/18F/PIC32/ESP32 alike.  Each core also
@@ -317,6 +343,10 @@ run_sh env_switches              unit-tests/test_env_switches.sh "$CC"
 # Dynamic-string append growth on a chunked heap (spare capacity, geometric
 # growth, one compact-and-retry).
 run_sh string_heap_append        unit-tests/test_string_heap_append.sh "$CC"
+# Type-directed `&`: either side's type decides the concatenation, an
+# all-const chain folds and a fixed-only chain needs no heap; numeric AND
+# (the relation idiom) is unchanged.
+run_sh string_promotion          unit-tests/test_string_promotion.sh "$CC"
 # F5 section 4: the walk-path null guard (an unbound pointer traps instead
 # of silently reading the target's first byte).
 run_sh unbound_walk_guard        unit-tests/test_unbound_walk_guard.sh "$CC"

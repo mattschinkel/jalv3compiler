@@ -25,11 +25,14 @@ end procedure</codeblock>
       direction is permission on the alias, not a copy-back: <codeph>out</codeph>
       and <codeph>in out</codeph> write the caller's storage immediately.</p>
 
-      <p>Any scalar, array or string actual converts to a byte view of its
-      storage: a <codeph>word</codeph> is a 2-byte view, a <codeph>dword</codeph>
-      or <codeph>float</codeph> a 4-byte view, a <codeph>qword</codeph> 8 bytes
-      and an <codeph>oword</codeph> 16 bytes; an array is its total byte size.
-      A string actual keeps its payload marshalling and stays
+      <p>A scalar, array or string actual converts to a byte view of its
+      storage: a <codeph>byte</codeph> is a 1-byte view, a
+      <codeph>word</codeph> is a 2-byte view, a <codeph>dword</codeph> or
+      <codeph>float</codeph> a 4-byte view, a <codeph>qword</codeph> 8 bytes
+      and an <codeph>oword</codeph> 16 bytes. Only those widths have a view:
+      a packed BIT (or a single bit) and an odd width such as
+      <codeph>BYTE*3</codeph> are refused. An array is its total byte size. A
+      string actual keeps its payload marshalling and stays
       element-accessible.</p>
 
       <p>A string actual is a REFERENCE too: the formal views the string's
@@ -53,29 +56,72 @@ end procedure</codeblock>
       VIEW the formal holds: an array carries its ELEMENT code plus ARRAY, and
       a pointer actual carries its POINTEE code, because the formal aliases
       the pointee (a pointer-to-byte is a byte view, a pointer-to-string a
-      string). The predicates lower to
+      string). The runtime predicate lowers to
       <codeph>(tag &amp; mask) == value</codeph>, so a single-type call folds
-      them to constants.</p>
+      it to a constant. The same encoding describes any value whose type is
+      known at compile time, so the predicates fold there without a tag.</p>
 
       <p>The predicates are built-in functions written
-      <codeph>_is_&lt;type&gt;()</codeph>; the parentheses are optional. They
-      return a <codeph>bit</codeph> and may only be used inside a procedure
-      or function that has exactly one byref formal:</p>
+      <codeph>_is_&lt;type&gt;(a)</codeph>, where <codeph>a</codeph> is a
+      value: a variable, constant or literal, anywhere in the program. The
+      argument is required. The result is a <codeph>bit</codeph>; when the
+      value's type is known at compile time the predicate folds to
+      <codeph>1</codeph> or <codeph>0</codeph>, so it costs no code and dead
+      branches disappear.</p>
 
-      <codeblock>procedure inspect(byref in v[]) is
-   if _is_array() then
-      out = 1              ; v is an array
-   else if _is_sbyte() then
-      out = 2              ; v is a signed byte
+      <p>Inside a procedure or function, naming one of its
+      <codeph>byref</codeph> formals is the one case where the type depends
+      on the caller: the formal's view is the actual's type, so the predicate
+      tests the hidden runtime tag. A routine with several byref formals can
+      classify each one, and a formal called with a single type folds like
+      any other value:</p>
+
+      <codeblock>function inspect(byref in v[]) return byte is
+   if _is_array(v) then
+      return 1              ; v is an array
+   elsif _is_sbyte(v) then
+      return 2              ; v is a signed byte
    end if
-end procedure</codeblock>
+   return 0
+end function</codeblock>
 
-      <p>Any other use is refused with
-      <codeph>_is_*() needs exactly one byref formal in this procedure
-      (found N)</codeph>.</p>
+      <p>Each formal is classified independently:</p>
 
-      <p><b>Width predicates.</b> The SIGNED bit is ignored, so
-      <codeph>_is_byte()</codeph> is true for both <codeph>byte</codeph> and
+      <codeblock>function pair(byref in a[], byref in b[]) return byte is
+   if _is_string(a) then
+      return 1              ; a is a string
+   elsif _is_string(b) then
+      return 2              ; b is a string
+   end if
+   return 0
+end function</codeblock>
+
+      <p>A value with a static type folds. A pointer is classified by its
+      pointee and an open-array formal by its element type plus array. A
+      record, a procedure or a single-bit value matches no predicate; an
+      array of bit, record or pointer elements is still
+      <codeph>_is_array</codeph>, but none of the element predicates match:</p>
+
+      <codeblock>var byte b
+var word w
+var byte buf[4]
+var byte out
+
+out = _is_byte(b)        ; 1, folded
+out = _is_word(b)        ; 0, folded
+out = _is_array(buf)     ; 1, folded
+out = _is_word(0x1234)   ; 1, folded (literal)</codeblock>
+
+      <p>A call with no argument is refused with
+      <codeph>_is_&lt;type&gt;() requires a value as its argument</codeph>,
+      and a call or subscript in the argument is refused with
+      <codeph>_is_&lt;type&gt;() takes a value name, not a call or
+      subscript</codeph>; pass the value itself, not an expression over
+      it.</p>
+
+      <p><b>Width predicates.</b> In the tables <codeph>a</codeph> is the
+      value (or byref formal). The SIGNED bit is ignored, so
+      <codeph>_is_byte(a)</codeph> is true for both <codeph>byte</codeph> and
       <codeph>sbyte</codeph>:</p>
 
       <table>
@@ -83,30 +129,30 @@ end procedure</codeblock>
           <tbody>
             <row>
               <entry><b>Predicate</b></entry>
-              <entry><b>True when the actual is</b></entry>
+              <entry><b>True when the value is</b></entry>
             </row>
             <row>
-              <entry><codeph>_is_byte()</codeph></entry>
+              <entry><codeph>_is_byte(a)</codeph></entry>
               <entry>a byte or sbyte</entry>
             </row>
             <row>
-              <entry><codeph>_is_word()</codeph></entry>
+              <entry><codeph>_is_word(a)</codeph></entry>
               <entry>a word or sword</entry>
             </row>
             <row>
-              <entry><codeph>_is_dword()</codeph></entry>
+              <entry><codeph>_is_dword(a)</codeph></entry>
               <entry>a dword or sdword</entry>
             </row>
             <row>
-              <entry><codeph>_is_qword()</codeph></entry>
+              <entry><codeph>_is_qword(a)</codeph></entry>
               <entry>a qword or sqword</entry>
             </row>
             <row>
-              <entry><codeph>_is_oword()</codeph></entry>
+              <entry><codeph>_is_oword(a)</codeph></entry>
               <entry>an oword or soword</entry>
             </row>
             <row>
-              <entry><codeph>_is_float()</codeph></entry>
+              <entry><codeph>_is_float(a)</codeph></entry>
               <entry>a float</entry>
             </row>
           </tbody>
@@ -121,26 +167,26 @@ end procedure</codeblock>
           <tbody>
             <row>
               <entry><b>Predicate</b></entry>
-              <entry><b>True when the actual is</b></entry>
+              <entry><b>True when the value is</b></entry>
             </row>
             <row>
-              <entry><codeph>_is_sbyte()</codeph></entry>
+              <entry><codeph>_is_sbyte(a)</codeph></entry>
               <entry>an sbyte</entry>
             </row>
             <row>
-              <entry><codeph>_is_sword()</codeph></entry>
+              <entry><codeph>_is_sword(a)</codeph></entry>
               <entry>a sword</entry>
             </row>
             <row>
-              <entry><codeph>_is_sdword()</codeph></entry>
+              <entry><codeph>_is_sdword(a)</codeph></entry>
               <entry>an sdword</entry>
             </row>
             <row>
-              <entry><codeph>_is_sqword()</codeph></entry>
+              <entry><codeph>_is_sqword(a)</codeph></entry>
               <entry>an sqword</entry>
             </row>
             <row>
-              <entry><codeph>_is_soword()</codeph></entry>
+              <entry><codeph>_is_soword(a)</codeph></entry>
               <entry>an soword</entry>
             </row>
           </tbody>
@@ -155,14 +201,14 @@ end procedure</codeblock>
           <tbody>
             <row>
               <entry><b>Predicate</b></entry>
-              <entry><b>True when the actual is</b></entry>
+              <entry><b>True when the value is</b></entry>
             </row>
             <row>
-              <entry><codeph>_is_string()</codeph></entry>
-              <entry>a dynamic string, or a pointer to a string</entry>
+              <entry><codeph>_is_string(a)</codeph></entry>
+              <entry>a dynamic string, a fixed <codeph>STRING[N]</codeph>, or a pointer to a string</entry>
             </row>
             <row>
-              <entry><codeph>_is_array()</codeph></entry>
+              <entry><codeph>_is_array(a)</codeph></entry>
               <entry>an array (including a fixed
               <codeph>const byte[] = "..."</codeph>)</entry>
             </row>
@@ -178,67 +224,67 @@ end procedure</codeblock>
           <tbody>
             <row>
               <entry><b>Predicate</b></entry>
-              <entry><b>True when the actual is</b></entry>
+              <entry><b>True when the value is</b></entry>
             </row>
             <row>
-              <entry><codeph>_is_byte_array()</codeph></entry>
+              <entry><codeph>_is_byte_array(a)</codeph></entry>
               <entry>an array of byte</entry>
             </row>
             <row>
-              <entry><codeph>_is_word_array()</codeph></entry>
+              <entry><codeph>_is_word_array(a)</codeph></entry>
               <entry>an array of word</entry>
             </row>
             <row>
-              <entry><codeph>_is_dword_array()</codeph></entry>
+              <entry><codeph>_is_dword_array(a)</codeph></entry>
               <entry>an array of dword</entry>
             </row>
             <row>
-              <entry><codeph>_is_qword_array()</codeph></entry>
+              <entry><codeph>_is_qword_array(a)</codeph></entry>
               <entry>an array of qword</entry>
             </row>
             <row>
-              <entry><codeph>_is_oword_array()</codeph></entry>
+              <entry><codeph>_is_oword_array(a)</codeph></entry>
               <entry>an array of oword</entry>
             </row>
             <row>
-              <entry><codeph>_is_float_array()</codeph></entry>
+              <entry><codeph>_is_float_array(a)</codeph></entry>
               <entry>an array of float</entry>
             </row>
             <row>
-              <entry><codeph>_is_sbyte_array()</codeph></entry>
+              <entry><codeph>_is_sbyte_array(a)</codeph></entry>
               <entry>an array of sbyte</entry>
             </row>
             <row>
-              <entry><codeph>_is_sword_array()</codeph></entry>
+              <entry><codeph>_is_sword_array(a)</codeph></entry>
               <entry>an array of sword</entry>
             </row>
             <row>
-              <entry><codeph>_is_sdword_array()</codeph></entry>
+              <entry><codeph>_is_sdword_array(a)</codeph></entry>
               <entry>an array of sdword</entry>
             </row>
             <row>
-              <entry><codeph>_is_sqword_array()</codeph></entry>
+              <entry><codeph>_is_sqword_array(a)</codeph></entry>
               <entry>an array of sqword</entry>
             </row>
             <row>
-              <entry><codeph>_is_soword_array()</codeph></entry>
+              <entry><codeph>_is_soword_array(a)</codeph></entry>
               <entry>an array of soword</entry>
             </row>
           </tbody>
         </tgroup>
       </table>
 
-      <p>A pointer actual is tested by its pointee type: a
-      <codeph>pointer as var byte</codeph> view tests <codeph>_is_byte()</codeph>
+      <p>A pointer value is tested by its pointee type: a
+      <codeph>pointer as var byte</codeph> view tests <codeph>_is_byte(a)</codeph>
       and a <codeph>pointer as var qword</codeph> view tests
-      <codeph>_is_qword()</codeph>. There is no pointer-kind predicate.</p>
+      <codeph>_is_qword(a)</codeph>. There is no pointer-kind predicate.</p>
 
       <p>A fixed <codeph>const byte[] = "..."</codeph> is an array, so it
-      tests <codeph>_is_array()</codeph>, not <codeph>_is_string()</codeph>;
-      a dynamic string and a pointer-to-string test
-      <codeph>_is_string()</codeph>. When the procedure is re-flavored by
+      tests <codeph>_is_array(a)</codeph>, not <codeph>_is_string(a)</codeph>;
+      a dynamic string, a fixed <codeph>STRING[N]</codeph> and a pointer-to-string
+      test <codeph>_is_string(a)</codeph>. When the procedure is re-flavored by
       <codeph>pragma byref_clone</codeph>, its formal is a string: inside that
-      clone <codeph>_is_string()</codeph> is statically true and every other
+      clone <codeph>_is_string(a)</codeph> is statically true and every other
       predicate is false.</p>
     </section>
 
@@ -250,7 +296,7 @@ end procedure</codeblock>
       <codeph>pragma byref_clone on</codeph> as the first line of a procedure
       opts that procedure back into the string-flavor clone. The clone's
       re-flavored formal is a string, so inside that clone
-      <codeph>_is_string()</codeph> is true and the other predicates are
+      <codeph>_is_string(a)</codeph> is true and the other predicates are
       false.</p>
 
       <p>When every call site passes the same type, the compiler folds the tag
@@ -264,8 +310,15 @@ end procedure</codeblock>
       <ul>
         <li>the old <codeph>byte byref x</codeph> modifier form is a clean
         error naming the type-position syntax;</li>
-        <li>a banked (chunked) array cannot be passed byref — the reference is
-        linear and cannot walk the holes; pass an open array instead;</li>
+        <li><codeph>byref</codeph> requires an array parameter:
+        <codeph>byref in v</codeph> without the <codeph>[]</codeph> is
+        refused;</li>
+        <li>on the classic 12/14-bit cores a banked array <b>can</b> be
+        passed byref: the callee walks the actual's RAM-bank segments, so
+        offsets on either side of a bank boundary address the right bytes.
+        One routine may serve <i>different</i> banked arrays -- the formal
+        then walks a small runtime layout map that each call site fills, the
+        same mechanism a value open-array formal uses;</li>
         <li><codeph>optional byref</codeph> and byref formals in
         function-pointer signatures are refused;</li>
         <li>a pointer actual may have a numeric or float pointee of any

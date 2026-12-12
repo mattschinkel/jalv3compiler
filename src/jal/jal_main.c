@@ -671,6 +671,7 @@ static pfile_vectors_t vectors = {
   jal_token_get,
   jal_include_process,
   jal_expr_result_def_get,
+  jal_string_expr_concat_emit,
   /* back-end vectors */
   pic_cmd_optimize,
   pic_cmd_generate,

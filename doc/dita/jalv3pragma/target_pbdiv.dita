@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="target_pbdiv" xml:lang="en-US">
+  <title>TARGET PBDIV</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA TARGET PBDIV { DIV_1 | DIV_2 | DIV_4 | DIV_8 }</codeblock>
+
+    <p>Analogous to:</p>
+
+    <codeblock>          CONST target_pbdiv = cexpr</codeblock>
+
+    <p>Sets the divide from the system clock to the peripheral bus clock on
+    PIC32MX. The system clock is set by <xref href="target_clock.dita"/>;
+    this pragma selects how much of it the peripheral bus runs at.</p>
+
+    <codeblock>PRAGMA TARGET CLOCK 80_000_000
+PRAGMA TARGET PBDIV DIV_2       -- peripheral bus at 40 MHz</codeblock>
+
+    <p>DIV_2 is the default. The pragma requires the PIC32 back end; on other
+    targets it is an error. The resulting rate is published as the constant
+    <codeph>_pbclk</codeph> (with the divide as <codeph>_pbdiv</codeph>), so
+    device-file timing helpers see the same values the clock solver used.</p>
+  </body>
+</topic>

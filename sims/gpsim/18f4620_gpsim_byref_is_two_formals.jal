@@ -1,0 +1,95 @@
+-- ----------------------------------------------------------------------------
+-- Title: 18F4620 gpsim -- `_is_*()` names the byref formal it classifies
+-- Author: Matthew Schinkel, Copyright (c) 2026, all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--   A routine with two byref formals classifies each one by naming it:
+--   `_is_byte_array(a)` and `_is_word_array(b)`.  The byte-array/word-array
+--   call sites swap the actual types and a third call passes scalars, so
+--   every hidden tag stays live (no single-type fold) and a wrong-formal
+--   lowering would fire the cross predicate (e.g. a_wa would reach 2).
+--   `_is_array()` is true for both array formals and false for the scalars.
+--
+-- @gpsim_validate begin
+-- steps: 300000
+-- frequency_hz: auto
+-- expect byte v__check_step 1
+-- expect byte v_a_ba 0x01
+-- expect byte v_a_wa 0x01
+-- expect byte v_a_ws 0x01
+-- expect byte v_b_ba 0x01
+-- expect byte v_b_wa 0x01
+-- expect byte v_b_bs 0x01
+-- expect byte v_a_arr 0x02
+-- expect byte v_b_arr 0x02
+-- expect byte v_cross 0x00
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+
+var volatile byte a_ba
+var volatile byte a_wa
+var volatile byte a_ws
+var volatile byte b_ba
+var volatile byte b_wa
+var volatile byte b_bs
+var volatile byte a_arr
+var volatile byte b_arr
+var volatile byte cross
+
+procedure pair(byref in a[], byref in b[]) is
+   if _is_byte_array(a) then
+      a_ba = a_ba + 1
+   end if
+   if _is_word_array(a) then
+      a_wa = a_wa + 1
+   end if
+   if _is_word(a) then
+      a_ws = a_ws + 1
+   end if
+   if _is_byte_array(b) then
+      b_ba = b_ba + 1
+   end if
+   if _is_word_array(b) then
+      b_wa = b_wa + 1
+   end if
+   if _is_byte(b) then
+      b_bs = b_bs + 1
+   end if
+   if _is_array(a) then
+      a_arr = a_arr + 1
+   end if
+   if _is_array(b) then
+      b_arr = b_arr + 1
+   end if
+   if _is_byte_array(a) & _is_byte_array(b) then
+      cross = 1
+   end if
+end procedure
+
+var byte baz[2]
+var word waz[2]
+var word ws
+var byte bs
+
+procedure run() is
+   regression_begin_run()
+   a_ba = 0
+   a_wa = 0
+   a_ws = 0
+   b_ba = 0
+   b_wa = 0
+   b_bs = 0
+   a_arr = 0
+   b_arr = 0
+   cross = 0
+   pair(baz, waz)
+   pair(waz, baz)
+   pair(ws, bs)
+   regression_checkpoint()
+end procedure
+
+run()

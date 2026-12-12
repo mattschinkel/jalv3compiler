@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="target_config" xml:lang="en-US">
+  <title>TARGET WDT, DMT, DEBUG, IESO, SOSC, MCLR</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA TARGET WDT   { ENABLED | DISABLED | CONTROL }
+          PRAGMA TARGET DMT   { ENABLED | DISABLED }
+          PRAGMA TARGET DEBUG { ENABLED | DISABLED }
+          PRAGMA TARGET IESO  { ENABLED | DISABLED }
+          PRAGMA TARGET SOSC  { ENABLED | DISABLED }
+          PRAGMA TARGET MCLR  { ENABLED | DISABLED | EXTERNAL |
+                                INTERNAL }</codeblock>
+
+    <p>These set individual PIC32 configuration bits:</p>
+
+    <ul>
+      <li>WDT -- the watchdog timer. ENABLED or CONTROL turns it on,
+      DISABLED turns it off;</li>
+
+      <li>DMT -- the dead-man timer;</li>
+
+      <li>DEBUG -- the background debugger;</li>
+
+      <li>IESO -- internal/external oscillator switchover;</li>
+
+      <li>SOSC -- the secondary oscillator;</li>
+
+      <li>MCLR -- the master-clear reset pin. EXTERNAL enables the pin,
+      INTERNAL disables it.</li>
+    </ul>
+
+    <p>ENABLED, CONTROL, and EXTERNAL all select the on setting; DISABLED and
+    INTERNAL select off. The words are parser keywords, so the device file
+    does not have to declare them as constants.</p>
+
+    <codeblock>PRAGMA TARGET WDT DISABLED
+PRAGMA TARGET DEBUG DISABLED
+PRAGMA TARGET IESO DISABLED</codeblock>
+
+    <p>An absent pragma leaves the family's verified default bits in place,
+    so a program that sets none of them produces the same image as one built
+    before these pragmas existed. On classic PIC targets the same spellings
+    select the device file's fuse entries instead, so the source text is
+    portable; see <xref href="target_opt_tags.dita"/>.</p>
+
+    <p>A setting the selected PIC32 family does not implement is ignored with
+    a warning naming the group (for example, MCLR on a family with no SMCLR
+    bit, or DMT on a part with no dead-man timer).</p>
+  </body>
+</topic>

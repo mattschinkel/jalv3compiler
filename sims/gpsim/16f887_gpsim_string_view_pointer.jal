@@ -1,0 +1,46 @@
+-- ----------------------------------------------------------------------------
+-- Title: 16F887 gpsim witness: one byref formal fed a string view AND a pointer
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    The classic 14-bit twin of
+--    sims/picsim/16f18857_picsim_string_view_pointer.jal.  A byref array
+--    formal serves a dynamic string (payload VIEW) and a pointer actual in the
+--    same program, and indexes the formal in both calls; the runtime map's
+--    count-0 LINEAR marker makes the pointer call address through the formal's
+--    pointer (_fsr/IRP here) instead of walking the view's map.
+--
+-- @gpsim_validate begin
+-- steps: 80000
+-- frequency_hz: auto
+-- expect byte v__ck_str 0x65
+-- expect byte v__ck_ptr 0x33
+-- expect byte v__check_step 1
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_16f887_device
+include regression
+pragma target string_heap_size 64
+
+var volatile byte _ck_str = 0
+var volatile byte _ck_ptr = 0
+var volatile byte _out = 0
+
+procedure get(byref in arr[], byte in i) is
+   _out = arr[i]
+end procedure
+
+var string s
+var byte b3
+var pointer p as var byte
+
+s = "hello"
+b3 = 0x33
+p is b3
+get(s, 1)
+_ck_str = _out
+regression_checkpoint()
+get(p, 0)
+_ck_ptr = _out

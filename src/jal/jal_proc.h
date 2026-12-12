@@ -49,6 +49,11 @@ void jal_parse_return(pfile_t *pf, const pfile_pos_t *start);
 #define JAL_PARSE_CALL_FLAG_START 0x0004
 
 value_t jal_parse_call(pfile_t *pf, value_t val, flag_t jal_parse_call_flag);
+/* static byref-view tag of VAL's type: >= 0 is the BYREF_TAG_* encoding,
+ * -1 when the value has no byref encoding (record, procedure, bit scalar),
+ * and JAL_VALUE_TAG_ARRAY_OTHER for an array whose element has no code */
+#define JAL_VALUE_TAG_ARRAY_OTHER (-2)
+int     jal_value_type_tag(value_t val);
 /* `pragma target enable_cores N` in effect (1 when unset) */
 unsigned jal_target_enable_cores_get(pfile_t *pf);
 /* `_task_last_core[slot]` cell for `_task_core(proc())` (parse time) */

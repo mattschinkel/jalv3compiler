@@ -96,5 +96,13 @@
         <stentry>Assignment</stentry>
       </strow>
     </simpletable>
+
+    <p>A string comparison binds its right-hand <codeph>&amp;</codeph> run to
+    the comparison instead of following the <codeph>&amp;</codeph> row above:
+    <codeph>IF msg == "Hello, " &amp; src</codeph> compares
+    <codeph>msg</codeph> with the concatenation, and
+    <codeph>IF s == 5 &amp; "a"</codeph> compares it with "5a". Parentheses
+    give the same result explicitly. See
+    <xref href="strings_dynamic.dita"/>.</p>
   </body>
 </topic>

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="isa_micromips" xml:lang="en-US">
+  <title>ISA</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA ISA MICROMIPS</codeblock>
+
+    <p>Encodes the program as microMIPS (PIC32). Instructions that have a
+    16-bit form are emitted in it, and a compression pass shrinks NOP, MOVE,
+    LWSP, SWSP, and ADDIUSP to their 16-bit encodings. A 32-bit branch delay
+    slot is never compressed. An instruction with no 16-bit form keeps its
+    32-bit encoding, which is legal in a microMIPS image.</p>
+
+    <p>The pragma changes the encoding, not the source. Two interactions
+    follow:</p>
+
+    <ul>
+      <li>a procedure with <codeph>PRAGMA INTERRUPT</codeph> must use RAW
+      register save and restore. The shadow-register-set path cannot be used:
+      its seed needs WRPGPR, which has no microMIPS encoding. FAST is
+      therefore refused, and so is a plain interrupt on an application-flash
+      image, whose default is the shadow set. See
+      <xref href="interrupt.dita"/>;</li>
+
+      <li>inline assembly is refused under microMIPS: the assembler's
+      mnemonic forms are MIPS32 encodings, not microMIPS ones, so the
+      <codeph>ASM</codeph> statement cannot be combined with this
+      pragma.</li>
+    </ul>
+
+    <codeblock>PRAGMA ISA MICROMIPS
+
+PROCEDURE tick() IS
+   PRAGMA INTERRUPT RAW
+END PROCEDURE</codeblock>
+
+    <p>The pragma is only meaningful on PIC32. On the classic cores it is
+    accepted and has no effect. Where it applies, it applies to the whole
+    program, not to one procedure.</p>
+  </body>
+</topic>

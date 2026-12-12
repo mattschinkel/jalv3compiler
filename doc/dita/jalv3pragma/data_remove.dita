@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="data_remove" xml:lang="en-US">
+  <title>DATA_REMOVE</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA DATA_REMOVE cexpr0 [ '-' cexpr1 ] [ ',' ... ]</codeblock>
+
+    <p>Removes one or more address ranges from the data area the compiler may
+    allocate variables in. It is the inverse of <xref href="data.dita"/>: a
+    range named here is never used for automatic allocation, even when it lies
+    inside a range declared with PRAGMA DATA.</p>
+
+    <p>One range is an address, or a first and last address separated with
+    '-'. Several ranges may be listed, separated by commas:</p>
+
+    <codeblock>PRAGMA DATA 0x20-0x7F
+PRAGMA DATA_REMOVE 0x40-0x5F, 0x70</codeblock>
+
+    <p>This is a chip-definition pragma: a device file declares a broad data
+    range and then removes the reserved regions inside it, so the free
+    addresses that remain are exactly the ones a variable may use. See
+    <xref href="data.dita"/> for the area declarations themselves.</p>
+  </body>
+</topic>

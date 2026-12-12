@@ -1,0 +1,59 @@
+-- ------------------------------------------------------
+-- Title: 16F887 gpsim witness: classic runtime chunk map through BYREF
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    The byref twin of 16f887_gpsim_runtime_chunkmap.jal.  A byref call
+--    actual is a `_byrefargN` view, so the formal's runtime map is fed from
+--    the view's master storage; the classic walk (there is no FSR0) must
+--    resolve both the 120-byte and the 200-byte layout and address the
+--    second bank run for the runtime index.
+--
+-- @gpsim_validate begin
+-- steps: 80000
+-- frequency_hz: auto
+-- expect byte v__check_step 2
+-- expect byte v__ck_w0 0x33
+-- expect byte v__ck_w1 0x44
+-- expect byte v__ck_w2 0x33
+-- expect byte v__ck_w3 0x44
+-- expect byte v__ck_lo 0x33
+-- expect byte v__ck_hi 0x44
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte _ck_lo = 0
+var volatile byte _ck_hi = 0
+var volatile byte _ck_w0 = 0
+var volatile byte _ck_w1 = 0
+var volatile byte _ck_w2 = 0
+var volatile byte _ck_w3 = 0
+
+procedure put(byref in out arr[], byte in last) is
+   arr[0] = 0x33
+   arr[last] = 0x44
+end procedure
+
+procedure get(byref in arr[], byte in last) is
+   _ck_lo = arr[0]
+   _ck_hi = arr[last]
+end procedure
+
+var byte big[120]
+var byte big2[200]
+
+put(big, 119)
+put(big2, 199)
+_ck_w0 = big[0]
+_ck_w1 = big[119]
+_ck_w2 = big2[0]
+_ck_w3 = big2[199]
+regression_checkpoint()
+get(big, 119)
+regression_checkpoint()
+get(big2, 199)

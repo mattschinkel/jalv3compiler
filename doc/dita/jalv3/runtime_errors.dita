@@ -8,7 +8,10 @@
     <p>When a run-time error occurs, the compiler records it in shared cells
     and, if the program defines <codeph>procedure _error_hook()</codeph>,
     calls it at the point of failure. No parameters and no registration: the
-    name is the opt-in. With no hook there is no call overhead, and the cells
+    name is the opt-in. The definition must appear above the first code that
+    can raise; a raise site emitted before it does not call the hook and the
+    compiler warns (<codeph>a runtime error may occur before _error_hook was
+    defined</codeph>). With no hook there is no call overhead, and the cells
     stay set for polling.</p>
 
     <section>
@@ -31,10 +34,16 @@ _string_error_overflow     2   -- a fixed string was truncated
 _string_error_invalid      3   -- a string argument was invalid
 _string_error_range        4   -- a value was outside its range</codeblock>
 
-      <p><codeph>_core_error</codeph> records the core-pin error on multi-core
-      targets: <codeph>_core_error_none</codeph> (0) and
+      <p><codeph>_core_error</codeph> records the core-pin error on
+      multi-core targets: <codeph>_core_error_none</codeph> (0) and
       <codeph>_core_error_range</codeph> (1) for a <codeph>core(...)</codeph>
       value outside 0..N.</p>
+
+      <p>Every constant is also available without the leading underscore:
+      <codeph>string_error_heap_full</codeph>,
+      <codeph>error_source_string</codeph>, <codeph>core_error_range</codeph>
+      and the rest. The two spellings are the same compile-time value, so
+      either may be used; this manual uses the leading underscore.</p>
     </section>
 
     <section>
@@ -50,18 +59,25 @@ _string_error_range        4   -- a value was outside its range</codeblock>
    end if
 end procedure</codeblock>
 
-      <p>The cells are consume-on-read: read each into a variable once and
-      compare that. The hook clears the cells when it returns.</p>
+      <p><codeph>_string_error</codeph> and <codeph>_core_error</codeph> are
+      consume-on-read: read each into a variable once and compare that.
+      <codeph>_error_source</codeph> is not; the compiler clears it, and the
+      domain cell, when the hook returns. A function, or a procedure with
+      parameters, named <codeph>_error_hook</codeph> is a compile error.</p>
     </section>
 
     <section>
       <title>The ready-made handler</title>
 
       <p><codeph>INCLUDE error_hook</codeph> installs a handler that reports
-      every error the compiler can raise. Tailor it with two optional aliases
-      declared before the include: <codeph>ALIAS _error_bit IS
-      &lt;bit&gt;</codeph> latches a flag, and <codeph>ALIAS _error_device IS
-      &lt;device&gt;</codeph> selects where the error is printed.</p>
+      every error the compiler can raise. Include it after the library that
+      provides the output device and before the code that can fail. Tailor it
+      with two optional aliases declared before the include:
+      <codeph>ALIAS _error_bit IS &lt;bit&gt;</codeph> latches a flag (the
+      handler sets it and does not clear it), and
+      <codeph>ALIAS _error_device IS &lt;device&gt;</codeph> selects where
+      the error is printed. In the example below, <codeph>serial_data</codeph>
+      and <codeph>led</codeph> are the application's own device and bit.</p>
 
       <codeblock>include print
 alias _error_device is serial_data

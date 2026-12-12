@@ -37,6 +37,12 @@ blink(3, 1000)       -- delay_ms = 1000</codeblock>
       parameters at all.</li>
     </ul>
 
+    <p>VOLATILE and OPTIONAL may be written in either order before the
+    type, <codeph>VOLATILE OPTIONAL</codeph> or <codeph>OPTIONAL
+    VOLATILE</codeph>; both mark the same formal:</p>
+
+    <codeblock>PROCEDURE probe(VOLATILE OPTIONAL BYTE IN x DEFAULT 5) IS ... END PROCEDURE</codeblock>
+
     <p>An open array may declare a literal default. The literal is
     materialized once, and COUNT inside the callee sees its length:</p>
 

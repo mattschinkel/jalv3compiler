@@ -21,7 +21,7 @@
  **       target    offset field        widest object in the library
  **       PIC18     16 bits (2 bytes)   0x1000  (4 KiB)
  **       classic   9 bits (bit 8 top)  0x1EF   (16F887, 495 B)
- **       14H       13 bits (bits 8-12) 0x196F  (16F18857, 6503 B)
+ **       14H       16 bits (2 bytes)   0x196F  (16F18857, 6503 B)
  **
  **     `offset + k` with `offset + k` still inside the object therefore
  **     cannot carry out of the field, and an ordinary multi-byte add on the
@@ -55,13 +55,10 @@ unsigned pic_fat_ptr_size(pic_fat_target_t t)
 }
 
 /* the offset bits carried in the TOP byte; the low bytes carry 8 bits each.
- * PIC18 keeps the tag in the whole top byte, so it has no offset bits there;
- * classic 14 has one (the address bit 8), 14H has five (address bits 8..12). */
+ * PIC18 and 14H keep the tag in the whole top byte, so they have no offset
+ * bits there; classic 14 has one (the address bit 8). */
 unsigned pic_fat_off_mask(pic_fat_target_t t)
 {
-  if (PIC_FAT_TARGET_14H == t) {
-    return PIC_FAT_OFF_MASK_14H;
-  }
   if (PIC_FAT_TARGET_CLASSIC == t) {
     return PIC_FAT_OFF_MASK_CLASSIC;
   }

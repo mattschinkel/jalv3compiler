@@ -20,6 +20,11 @@
 
     <lq>Anything between the quotes must be typed exactly.</lq>
 
+    <p>The single quotes are this manual's notation only: JAL source
+    encloses string and character literals in double quotes
+    (<codeph>"..."</codeph>), as described in
+    <xref href="string_literals.dita"/>.</p>
+
     <p>[...] – optional</p>
 
     <lq>Anything between the brackets is optional.</lq>

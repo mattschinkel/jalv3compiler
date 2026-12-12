@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="target_osc" xml:lang="en-US">
+  <title>TARGET OSC</title>
+
+  <body>
+    <p>Format, PIC32:</p>
+
+    <codeblock>          PRAGMA TARGET OSC { FRC | FRCDIV | FRC_SPLL | POSC |
+                               POSC_SPLL | EC | EC_SPLL }</codeblock>
+
+    <p>Format, ESP32:</p>
+
+    <codeblock>          PRAGMA TARGET OSC { CRYSTAL | PLL }</codeblock>
+
+    <p>Selects the oscillator that feeds the system PLL. On PIC32:</p>
+
+    <ul>
+      <li>FRC -- the internal fast RC oscillator;</li>
+
+      <li>FRCDIV -- the fast RC oscillator with a divider;</li>
+
+      <li>FRC_SPLL -- the fast RC oscillator through the system PLL;</li>
+
+      <li>POSC -- the primary oscillator (crystal or resonator on OSC1);</li>
+
+      <li>POSC_SPLL -- the primary oscillator through the system PLL;</li>
+
+      <li>EC -- an external clock module into OSC1;</li>
+
+      <li>EC_SPLL -- the external clock module through the system PLL.</li>
+    </ul>
+
+    <p>Together with <xref href="target_oscillator.dita"/> (the source
+    frequency) and <xref href="target_clock.dita"/> (the rate the program
+    runs at), the compiler solves the oscillator configuration fields and
+    emits them into the image.</p>
+
+    <p>On ESP32, CRYSTAL selects the crystal directly and PLL selects the
+    system PLL. Only PLL is usable at present: CRYSTAL switching is not
+    hardware-verified, so the compiler refuses it and asks for PLL with 80,
+    160, or 240 MHz. PLL requires a 40 MHz crystal:</p>
+
+    <codeblock>PRAGMA TARGET OSCILLATOR 40_000_000
+PRAGMA TARGET OSC PLL
+PRAGMA TARGET CLOCK 160_000_000</codeblock>
+
+    <p>On PIC32 the peripheral-bus divide is a separate pragma,
+    <xref href="target_pbdiv.dita"/>.</p>
+  </body>
+</topic>

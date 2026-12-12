@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="target_flash" xml:lang="en-US">
+  <title>TARGET FLASH_MODE, FLASH_SIZE, FLASH_FREQ</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA TARGET FLASH_MODE cexpr
+          PRAGMA TARGET FLASH_SIZE cexpr
+          PRAGMA TARGET FLASH_FREQ cexpr</codeblock>
+
+    <p>Sets the flash fields in the ESP32 image header. The header the
+    compiler writes at the start of the image carries the flash mode and a
+    packed size/frequency byte, and the ESP32 bootloader uses them to bring up
+    the flash chip before it runs the program.</p>
+
+    <p>The defaults describe a 4 MB DIO module at 40 MHz, so a program that
+    sets none of them is unchanged: mode 2, size 2, frequency 0.</p>
+
+    <table>
+      <title>Flash field values</title>
+
+      <tgroup cols="4">
+        <thead>
+          <row>
+            <entry>Value</entry>
+            <entry>FLASH_MODE</entry>
+            <entry>FLASH_SIZE</entry>
+            <entry>FLASH_FREQ</entry>
+          </row>
+        </thead>
+
+        <tbody>
+          <row>
+            <entry>0</entry>
+            <entry>QIO</entry>
+            <entry>1 MB</entry>
+            <entry>40 MHz</entry>
+          </row>
+
+          <row>
+            <entry>1</entry>
+            <entry>QOUT</entry>
+            <entry>2 MB</entry>
+            <entry>26 MHz</entry>
+          </row>
+
+          <row>
+            <entry>2</entry>
+            <entry>DIO (default)</entry>
+            <entry>4 MB (default)</entry>
+            <entry>20 MHz</entry>
+          </row>
+
+          <row>
+            <entry>3</entry>
+            <entry>DOUT</entry>
+            <entry>8 MB</entry>
+            <entry>--</entry>
+          </row>
+
+          <row>
+            <entry>4</entry>
+            <entry>--</entry>
+            <entry>16 MB</entry>
+            <entry>--</entry>
+          </row>
+
+          <row>
+            <entry>0xF</entry>
+            <entry>--</entry>
+            <entry>--</entry>
+            <entry>80 MHz</entry>
+          </row>
+        </tbody>
+      </tgroup>
+    </table>
+
+    <p>Each pragma takes a constant expression. Only the low byte of
+    FLASH_MODE and the low nibble of FLASH_SIZE and FLASH_FREQ are used. The
+    values describe the module the image is built for; they do not configure
+    the chip at run time.</p>
+
+    <codeblock>PRAGMA TARGET FLASH_MODE 2   -- DIO
+PRAGMA TARGET FLASH_SIZE 2   -- 4 MB
+PRAGMA TARGET FLASH_FREQ 0   -- 40 MHz</codeblock>
+  </body>
+</topic>

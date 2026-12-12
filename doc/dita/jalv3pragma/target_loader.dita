@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="target_loader" xml:lang="en-US">
+  <title>TARGET LOADER</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA TARGET LOADER INTERNAL</codeblock>
+
+    <p>Declares that the image boots itself: the compiler's own boot block
+    and configuration words own the reset vector. That is already the default,
+    so the pragma changes nothing by itself.</p>
+
+    <p>Its purpose is to say so explicitly, and to be checked against the
+    opposite declaration: <codeph>PRAGMA BOOTLOADER</codeph> makes an external
+    loader the owner, and using both in one program is an error.</p>
+
+    <codeblock>PRAGMA TARGET LOADER INTERNAL     -- self-boot (the default)
+PRAGMA TARGET IMAGE PFM</codeblock>
+
+    <p>The pragma requires the PIC32 back end; on other targets it is an
+    error. Only the word INTERNAL is accepted.</p>
+  </body>
+</topic>

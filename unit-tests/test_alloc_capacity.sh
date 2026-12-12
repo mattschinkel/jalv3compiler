@@ -19,8 +19,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 CC=${1:-$REPO/bin/beta/jalv3-x86-64}
 
 # The fat-pointer engine is on by default, so the 14H pointer rows measure
-# the engine's 3-byte form.  The 2-byte form is a per-program choice
-# (`pragma target fat_pointers 2byte`) and is covered by the fat pin.
+# the engine's 3-byte form, which is the only 14H form.
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -75,8 +74,7 @@ max_for() { # $1 dev, $2 class, $3 hi -> max n (or -1)
 # device      class     pinned   search ceiling
 # The pinned numbers are the 2026-11-08 P3b set except the 14H pointer rows,
 # re-measured on 2026-11-24 for the engine's 3-byte form (16F18857
-# 2039 -> 1359, 12F1840 119 -> 79).  `pragma target fat_pointers 2byte`
-# still measures the old numbers.
+# 2039 -> 1359, 12F1840 119 -> 79), the only 14H form since 2026-12-09.
 while read -r dev cls want hi; do
   [ -n "${dev:-}" ] || continue
   case "$dev" in \#*) continue ;; esac

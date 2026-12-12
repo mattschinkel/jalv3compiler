@@ -98,6 +98,14 @@ boolean_t jal_string_cast_hard_is(const char *nm);
  * resolution has already failed for it; only `name(` is the cast */
 value_t   jal_string_cast_parse_emit(pfile_t *pf);
 value_t   jal_string_concat_chain_emit(pfile_t *pf, value_t first);
+/* operator-time `&`: concatenate when either operand is a string, else
+ * VALUE_NONE (the numeric AND runs) */
+value_t   jal_string_expr_concat_emit(pfile_t *pf, value_t left,
+    value_t right);
+/* declaration/initializer store: fixed destination -> fixed copy,
+ * dynamic destination -> handle assign; TRUE when lowered here */
+boolean_t jal_string_initializer_store_emit(pfile_t *pf, value_t dst,
+    value_t src);
 value_t jal_string_relation_operand_parse(pfile_t *pf);
 /* silent speculative capture for the formal-relation deferral (refuses the
  * shapes that need the expression path, consuming nothing) */

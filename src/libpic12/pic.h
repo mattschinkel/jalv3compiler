@@ -234,7 +234,6 @@ char *pic_chip_name_get(pfile_t *pf);
 boolean_t        pic_in_isr(pfile_t *pf); /* TRUE when generating ISR code */
 value_t          pic_indirect_get(pfile_t *pf, pfile_log_t plog, size_t which);
 variable_sz_t    pic_pointer_size_get(pfile_t *pf);
-boolean_t        pic_fat_ptr3_wanted(pfile_t *pf);
 
 /* fat pointers (F0): the engine is the only representation; the per-target
  * tag layout lives in pic_fat.h.  pic_fat_switch_check() reports the retired

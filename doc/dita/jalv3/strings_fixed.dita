@@ -6,7 +6,8 @@
 
   <body>
     <p>A fixed-capacity string stores up to N characters in N bytes of data
-    memory. It needs no heap and can be used on every target.</p>
+    memory. It is a byte array of that size carrying the string type: no
+    length field, no heap, and usable on every target.</p>
 
     <codeblock>VAR STRING[16] name = "text"
 VAR STRING[8] tag</codeblock>
@@ -22,10 +23,26 @@ VAR BYTE first = name[0]          -- 'a'
 VAR BYTE after = name[3]          -- 0</codeblock>
 
     <p>COUNT on a fixed-capacity string is the declared capacity, not the
-    current text length: COUNT(name) is 16 above, whatever the contents. Use
-    the length returned by the library, or the dynamic string type described
-    in <xref href="strings_dynamic.dita"/>, when the length must vary at run
+    current text length: COUNT(name) is 16 above, whatever the contents.
+    Initializers and assignments zero-fill the unused bytes, so the text ends
+    at the first zero byte; use the dynamic string type described in
+    <xref href="strings_dynamic.dita"/> when the length must vary at run
     time.</p>
+
+    <p>An initializer takes a <codeph>&amp;</codeph> chain as well:
+    <codeph>VAR STRING[8] s = "a" &amp; 5</codeph> and a constant
+    <codeph>CONST STRING[8] c = "ab" &amp; "cd"</codeph> (an all-constant
+    chain folds at compile time), and the open form
+    <codeph>VAR STRING[] s = "a" &amp; "b"</codeph> takes its capacity from
+    the folded text. A fixed-capacity string used as a concatenation operand
+    contributes its text up to the first zero byte, not its capacity, and a
+    chain of fixed-capacity strings needs no
+    <codeph>string_heap_size</codeph> pragma.</p>
+
+    <p>Two fixed-capacity strings compare by their text, not by their
+    declared capacities: a <codeph>STRING[8]</codeph> and a
+    <codeph>STRING[4]</codeph> that both hold "ab" compare equal, and a
+    shorter zero-padded string is not "longer" than a tight one.</p>
 
     <p>A value that is too long behaves differently for the two write forms.
     Assigning a string that does not fit copies as much as fits and sets

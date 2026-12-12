@@ -5,7 +5,7 @@
   <title>Arrays</title>
 
   <body>
-    <p>JAL allows arrays of any type, including native bit arrays, with one
+    <p>JAL allows arrays of any type, including bit arrays, with one
     or more dimensions. A one-dimensional array is defined during variable
     definition using the notation:</p>
 
@@ -28,8 +28,8 @@
     variable. In the above example, if xx is 5 no error will be generated, but
     the results will not be as expected.</note></p>
 
-    <p>JALv3 adds packed bit arrays (<xref href="bit_arrays.dita"/>) and
-    arrays with more than one dimension (<xref
-    href="multidimensional_arrays.dita"/>).</p>
+    <p>JALv3 adds packed bit arrays and multi-dimensional arrays; see
+    <xref href="bit_arrays.dita"/> and
+    <xref href="multidimensional_arrays.dita"/>.</p>
   </body>
 </topic>

@@ -1468,6 +1468,43 @@ static value_t jal_parse_struct_init(pfile_t *pf, variable_def_t def)
   return stval;
 }
 
+/* Fit a folded/const string value to a declared STRING[N] def: build a
+ * const array with the target definition and copy the text bytes into it
+ * (zero padded), so the caller's aggregate assign sees matching defs. */
+static value_t jal_string_init_fit(pfile_t *pf, variable_def_t def,
+    value_t val)
+{
+  variable_def_t fitted;
+  value_t        out;
+  char          *dst_data;
+  const char    *src_data;
+  variable_sz_t  cap;
+  variable_sz_t  len;
+
+  fitted = jal_dup_def_and_set_const(pf, def);
+  if (!fitted) {
+    return val;
+  }
+  out = pfile_constant_get(pf, 0, fitted);
+  if (!out) {
+    return val;
+  }
+  dst_data = variable_data_get(value_variable_get(out));
+  src_data = variable_data_get(value_variable_get(val));
+  cap = value_sz_get(out);
+  len = value_sz_get(val);
+  if (dst_data) {
+    memset(dst_data, 0, cap);
+    if (src_data && len) {
+      memcpy(dst_data, src_data, (len < cap) ? len : cap);
+    }
+    if (len > cap) {
+      pfile_log(pf, PFILE_LOG_WARN, "more initializers than expected");
+    }
+  }
+  value_release(val);
+  return out;
+}
 
 static value_t jal_parse_init(pfile_t *pf, variable_def_t def)
 {
@@ -1483,7 +1520,29 @@ static value_t jal_parse_init(pfile_t *pf, variable_def_t def)
     }
   } else if ((*pf_token_get(pf, PF_TOKEN_CURRENT) == '"') 
     && (VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(def))) {
-    val = jal_parse_array_init(pf, def);
+    variable_def_t iddef;
+
+    /* An open STRING `[]` is sized from the whole initializer, not from
+     * the first literal: parse the literal through a duplicate def so a
+     * following `&` chain sets the capacity from the folded text. */
+    iddef = def;
+    if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_STRING)
+      && (VARIABLE_CT_UNKNOWN == variable_def_member_ct_get(
+            variable_def_member_get(def)))) {
+      iddef = variable_def_dup(def);
+    }
+    val = jal_parse_array_init(pf, iddef ? iddef : def);
+    if (iddef && (iddef != def)) {
+      variable_def_free(iddef);
+    }
+    /* A STRING initializer may continue as a `&` chain: the literal is
+     * the first item (`var string[8] s = "a" & 5`).  The chain takes
+     * ownership of `val` (and frees it on failure). */
+    if (val
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_STRING)
+      && pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "&")) {
+      val = jal_string_concat_chain_emit(pf, val);
+    }
   } else {
     val = jal_parse_expr(pf);
   }
@@ -2426,16 +2485,15 @@ void jal_parse_var_common(pfile_t *pf,
          * into the chain heap temp the runtime assign copies from) */
         dyn_str_init = variable_def_flag_test(inf.vdef,
             VARIABLE_DEF_FLAG_STRING_DYNAMIC);
-        /* bare `const string S = <expr>`: the open-size const form also
-         * takes a full expression (a cast operand like dec(42), or a
-         * bare literal); the unknown member count sizes itself from
-         * the value below. Sized `const string[N]` keeps the
-         * array-init path (literal clipping semantics) */
+        /* `const string S = <expr>` (bare or sized) takes a full
+         * expression: an all-const chain folds to one const text, so
+         * `const string[7] C = "a" & 5` sizes/clips from the folded
+         * value (a bare literal is itself a const array and works the
+         * same way).  A `{...}` list stays on the array-init path. */
         if (!dyn_str_init
           && (inf.def_flags & VARIABLE_DEF_FLAG_CONST)
           && variable_def_flag_test(inf.vdef, VARIABLE_DEF_FLAG_STRING)
-          && (VARIABLE_CT_UNKNOWN == variable_def_member_ct_get(
-              variable_def_member_get(inf.vdef)))) {
+          && !pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "{")) {
           dyn_str_init = 2;
         }
         sval = dyn_str_init ? jal_parse_expr(pf)
@@ -2448,6 +2506,18 @@ void jal_parse_var_common(pfile_t *pf,
             variable_def_member_get(inf.vdef),
             variable_def_member_ct_get(variable_def_member_get(
               value_def_get(sval))));
+        }
+        /* A const text (a literal, a cast or a folded chain) fits a
+         * declared fixed capacity: build the padded const with the
+         * target def so the store below sees matching definitions. */
+        if (sval && value_is_const(sval)
+          && (VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(inf.vdef))
+          && variable_def_flag_test(inf.vdef, VARIABLE_DEF_FLAG_STRING)
+          && !variable_def_flag_test(inf.vdef,
+                VARIABLE_DEF_FLAG_STRING_DYNAMIC)
+          && (VARIABLE_CT_UNKNOWN != variable_def_member_ct_get(
+                variable_def_member_get(inf.vdef)))) {
+          sval = jal_string_init_fit(pf, inf.vdef, sval);
         }
         var = jal_variable_alloc(pf, &inf, dst != 0, 0, 0, 
             PFILE_VARIABLE_ALLOC_LOCAL);
@@ -2497,12 +2567,26 @@ void jal_parse_var_common(pfile_t *pf,
               }
             } else if (value_is_array(dval) && value_is_array(sval)) {
               /*
-               * can assign arrays of unequal length; for integers
-               * conversion might be required
+               * arrays of unequal length are allowed: copy the bytes
+               * that fit (a folded text value vs a declared capacity)
+               * and keep the array-init diagnostic for an over-long
+               * initializer.
                */
-              if (!variable_def_member_is_same(
+              if (variable_def_member_is_same(
                 variable_def_member_get(value_def_get(sval)), 
                 variable_def_member_get(value_def_get(dval)))) {
+                variable_sz_t dsz;
+                variable_sz_t ssz;
+
+                dsz = value_sz_get(dval);
+                ssz = value_sz_get(sval);
+                if (src_data && dst_data) {
+                  memcpy(dst_data, src_data, (dsz < ssz) ? dsz : ssz);
+                }
+                if (ssz > dsz) {
+                  pfile_log(pf, PFILE_LOG_WARN,
+                      "more initializers than expected");
+                }
               }
             } else if (value_is_number(sval) && value_is_number(dval)) {
               /*
@@ -2526,7 +2610,7 @@ void jal_parse_var_common(pfile_t *pf,
              * in-place block reuse */
             jal_string_handle_zero_emit(pf, dval);
           }
-          if (!jal_string_assignment_emit(pf, dval, sval)) {
+          if (!jal_string_initializer_store_emit(pf, dval, sval)) {
             /* dynamic string assignment lowered to runtime heap p-code
              * when it applies; otherwise the generic assign */
             pfile_cmd_op_add(pf, OPERATOR_ASSIGN, &dval, sval, VALUE_NONE);

@@ -6,7 +6,7 @@
 -- Description:
 --    Pins the no-clone rule for a byref formal: an `in out` call with a
 --    dynamic string actual writes the payload in place (sv[0] becomes 'A'),
---    COUNT stays the text length, and `_is_string()` sees tag 3.  No
+--    COUNT stays the text length, and `_is_string(arr)` sees tag 3.  No
 --    string-flavor clone is emitted for the byref formal.
 --
 -- ----------------------------------------------------------------------------
@@ -30,7 +30,7 @@ var volatile byte _ck_cnt = 0
 
 procedure seta(byref in out arr[]) is
    arr[0] = 65
-   if _is_string() then
+   if _is_string(arr) then
       _ck_is = 1
    end if
    _ck_cnt = byte(COUNT(arr))

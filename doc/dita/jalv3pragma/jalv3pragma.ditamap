@@ -10,7 +10,7 @@
     <critdates>
       <created date="2018-09-19"/>
 
-      <revised modified="2026-10-31"/>
+      <revised modified="2026-12-09"/>
     </critdates>
   </bookmeta>
 
@@ -27,9 +27,19 @@
 
     <topicref href="target_clock.dita"/>
 
+    <topicref href="target_oscillator.dita"/>
+
+    <topicref href="target_osc.dita"/>
+
+    <topicref href="target_pbdiv.dita"/>
+
+    <topicref href="target_config.dita"/>
+
     <topicref href="target_fuses.dita"/>
 
     <topicref href="target_opt_tags.dita"/>
+
+    <topicref href="isa_micromips.dita"/>
   </chapter>
 
   <chapter href="compiler_configuration.dita">
@@ -41,7 +51,13 @@
       <topicref href="long_start.dita"/>
 
       <topicref href="rickpic.dita"/>
+
+      <topicref href="bootloader_pic32.dita"/>
     </topicref>
+
+    <topicref href="target_image.dita"/>
+
+    <topicref href="target_loader.dita"/>
 
     <topicref href="clear.dita"/>
 
@@ -51,7 +67,7 @@
 
     <topicref href="iddata.dita"/>
 
-    <topicref href="string.dita"/>
+    <topicref href="target_string_heap_size.dita"/>
 
     <topicref href="task.dita"/>
   </chapter>
@@ -84,6 +100,8 @@
     <topicref href="keep.dita"/>
 
     <topicref href="nostack.dita"/>
+
+    <topicref href="byref_clone.dita"/>
   </chapter>
 
   <chapter href="optimization_pragmas.dita">
@@ -123,7 +141,11 @@
   <chapter href="chip_specification.dita">
     <topicref href="code.dita"/>
 
+    <topicref href="code_location.dita"/>
+
     <topicref href="data.dita"/>
+
+    <topicref href="data_remove.dita"/>
 
     <topicref href="eeprom.dita"/>
 
@@ -140,6 +162,8 @@
     <topicref href="target_page.dita"/>
 
     <topicref href="target_inst.dita"/>
+
+    <topicref href="target_flash.dita"/>
   </chapter>
 
   <chapter href="debugging.dita">

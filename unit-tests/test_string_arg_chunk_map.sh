@@ -32,7 +32,10 @@
 #   * heap over one bank + two heap-string argument sites -> clean compile AND
 #     the per-formal runtime map is wired into the output (`_pic_chunkmap_N`
 #     plus the walk scratch `_pic_chunk_cnt`);
-#   * heap that fits one bank -> clean compile with no map at all;
+#   * heap that fits one bank into an ARRAY formal -> clean compile; the
+#     payload arrives as a VIEW, so 14H/PIC18 wire the per-formal runtime map
+#     (the pointer special case is gone; a pointer carries no layout and a
+#     callee shared with a banked array read linearly);
 #   * one string-argument site with a multi-bank heap -> clean, and NO map
 #     (one layout needs no hand-over);
 #   * two 100-byte USER buffers fed to one formal -> clean, and NO map (both
@@ -107,15 +110,19 @@ else
       "rc=$rc" "$(grep -aE 'error|errors,' "$WORK/big.txt" | head -2)"
 fi
 
-# 2. heap that fits one bank -> clean compile (the supported configuration).
+# 2. heap that fits one bank into an ARRAY formal -> the payload VIEW, and
+#    therefore the per-formal runtime map (a pointer carries no layout).
 write_prog "$WORK/small.jal" 48
 run_cc "$WORK/small.txt" "$WORK/small.rc" "$WORK/small.jal"
 rc=$(cat "$WORK/small.rc")
 if [ "$rc" -eq 0 ] && grep -q "0 errors, 0 warnings" "$WORK/small.txt" \
-   && ! grep -q "_pic_chunkmap_" "$WORK/out.asm"; then
-  ok "single-bank argument buffer compiles clean, with no runtime map"
+   && grep -q "_string_argbase" "$WORK/out.asm" \
+   && grep -q "_pic_chunkmap_" "$WORK/out.asm" \
+   && grep -q "_pic_chunk_cnt" "$WORK/out.asm" \
+   && ! grep -q "_pic_pointer_read" "$WORK/out.asm"; then
+  ok "single-bank argument buffer uses the payload view and its runtime map"
 else
-  bad "single-bank argument buffer compiles clean, with no runtime map" "rc=$rc" \
+  bad "single-bank argument buffer uses the payload view and its runtime map" "rc=$rc" \
       "$(grep -aE 'error|errors,' "$WORK/small.txt" | head -2)"
 fi
 

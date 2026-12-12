@@ -1,0 +1,68 @@
+-- ------------------------------------------------------
+-- Title: 16F18857 picsim witness — a numeric-first `&` in a string relation
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The left operand makes the comparison a string one, so the `&` run on
+--    the right belongs to the comparison even when its first operand is a
+--    number: `S1 == 5 & "a"` compares against "5a", and `S2 == 5 & V`
+--    against "5z" (a string variable).  The string-first form and the
+--    numeric `(a == 1) & (b == 2)` idiom are unchanged.  Before the fix the
+--    numeric-first form compared the string with the number 5 and reported
+--    "cannot compare a string with a non-string value".
+--
+-- @picsim_validate begin
+--
+-- steps: 6000000
+-- expect byte v_e1 1
+-- expect byte v_e2 1
+-- expect byte v_e3 1
+-- expect byte v_both 1
+-- expect byte v__check_step 1
+--
+-- @picsim_validate end
+--
+-- ------------------------------------------------------
+
+include regression_16f18857_device
+
+alias led is pin_A0
+pin_A0_direction = OUTPUT
+
+include regression
+
+var string[8] S1 = "5a"
+var string[8] S2 = "5z"
+var string[8] S3 = "ab"
+var string[8] V = "z"
+var volatile byte e1 = 0
+var volatile byte e2 = 0
+var volatile byte e3 = 0
+var volatile byte both = 0
+
+procedure _run() is
+   regression_begin_run()
+   if S1 == 5 & "a" then
+      e1 = 1
+   end if
+   if S2 == 5 & V then
+      e2 = 1
+   end if
+   if S3 == "a" & "b" then
+      e3 = 1
+   end if
+   if (1 == 1) & (2 == 2) then
+      both = 1
+   end if
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+led = low
+
+forever loop
+end loop

@@ -1,0 +1,61 @@
+-- ------------------------------------------------------
+-- Title: 16F887 gpsim witness: byref of a BANKED array (chunk map hand-off)
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    A 120-byte actual passed to a byref formal is placed across the RAM
+--    bank boundary (the classic 14-bit GPR runs 0x20..0x7F), so the callee
+--    must walk the actual's chunk map: `arr[119]` lives in the SECOND chunk,
+--    which the linear `FSR = base + index` form cannot address.
+--
+--    The defect this pins is in the single-layout hand-off
+--    (pic_variable_chunk_map_propagate): the byref call actual is a
+--    `_byrefargN` VIEW whose chunk map lives on its MASTER (the real array),
+--    and the copy looked the map up by the view instead of resolving the
+--    master -- so no map ever reached the formal, the propagation fixpoint
+--    never saw a change, and the compiler spun at 100% CPU before emitting
+--    anything (16F877/16F887: 90 bytes compiles, 97+ never finishes).
+--
+--    With the map on the formal the walk is emitted and the writes at
+--    offsets 0 and 119 land in `big[0]`/`big[119]` (0x78/0x56); the same
+--    offsets read back through byref return those bytes.
+--
+-- @gpsim_validate begin
+-- steps: 60000
+-- frequency_hz: auto
+-- expect byte v__check_step 2
+-- expect byte v__ck_w0 0x78
+-- expect byte v__ck_w1 0x56
+-- expect byte v__ck_lo 0x78
+-- expect byte v__ck_hi 0x56
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte _ck_lo = 0
+var volatile byte _ck_hi = 0
+var volatile byte _ck_w0 = 0
+var volatile byte _ck_w1 = 0
+
+procedure peek(byref in arr[]) is
+   _ck_lo = arr[0]
+   _ck_hi = arr[119]
+end procedure
+
+procedure bump(byref in out arr[]) is
+   arr[0] = 0x78
+   arr[119] = 0x56
+end procedure
+
+var byte big[120]
+
+bump(big)
+_ck_w0 = big[0]
+_ck_w1 = big[119]
+regression_checkpoint()
+peek(big)
+regression_checkpoint()

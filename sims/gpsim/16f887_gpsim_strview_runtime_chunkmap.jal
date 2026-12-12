@@ -1,0 +1,55 @@
+-- ------------------------------------------------------
+-- Title: 16F887 gpsim witness: classic runtime chunk map, STRING VIEW + banked array
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    One byref formal serves a dynamic string AND a banked user array.  The
+--    runtime map is a STRING-VIEW map: [count][payload base lo,hi][pad] and
+--    the entries start at +4, with the payload base (0 for the user array)
+--    added into the index before the walk.  The classic walk must read that
+--    header through _fsr/IRP and hand the array's second bank run back
+--    correctly; the map must also be SIZED for the 4-byte header (the plain
+--    1 + 3*ct size let the call-site fill run three bytes past the buffer).
+--
+--    `s = "hello"` (120-byte heap) reads back 'h'/'o' through the formal,
+--    and big[0]/big[119] read back 1/2 through the same formal.
+--
+-- @gpsim_validate begin
+-- steps: 80000
+-- frequency_hz: auto
+-- expect byte v__check_step 2
+-- expect byte v__ck_a0 0x68
+-- expect byte v__ck_a1 0x6f
+-- expect byte v__ck_s0 0x01
+-- expect byte v__ck_s4 0x02
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f887_device
+include regression
+pragma target string_heap_size 120
+
+var volatile byte _ck_s0 = 0
+var volatile byte _ck_s4 = 0
+var volatile byte _ck_a0 = 0
+var volatile byte _ck_a1 = 0
+
+procedure get(byref in arr[], byte in last) is
+   _ck_s0 = arr[0]
+   _ck_s4 = arr[last]
+end procedure
+
+var string s
+var byte big[120]
+
+s = "hello"
+big[0] = 1
+big[119] = 2
+get(s, 4)
+_ck_a0 = _ck_s0
+_ck_a1 = _ck_s4
+regression_checkpoint()
+get(big, 119)
+regression_checkpoint()

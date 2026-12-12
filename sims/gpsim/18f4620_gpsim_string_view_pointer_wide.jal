@@ -1,0 +1,50 @@
+-- ----------------------------------------------------------------------------
+-- Title: 18F4620 gpsim witness: string view + pointer, WORD index on both
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    One byref array formal takes a dynamic string (payload VIEW) and a plain
+--    pointer, and is indexed with a WORD index.  On PIC18 the GPR is
+--    contiguous, so a 301-byte buffer is one run and a pointer to it is valid.
+--    The view call writes the runtime map; the pointer call writes the map's
+--    LINEAR marker (count 0) and the walk addresses through the formal's
+--    pointer.  Unlike the chunked path, the linear branch's `t` is NOT reduced
+--    by the chunk ladder, so a wide index's high byte must be folded into the
+--    pointer before the low byte is added with carry -- without that fold
+--    `get(p, 300)` addressed p + 44 (the low byte only).
+--
+-- @gpsim_validate begin
+-- steps: 120000
+-- frequency_hz: auto
+-- expect byte v__ck_str 0x65
+-- expect byte v__ck_ptr 0x44
+-- expect byte v__check_step 1
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+pragma target string_heap_size 64
+
+var volatile byte _out = 0
+var volatile byte _ck_str = 0
+var volatile byte _ck_ptr = 0
+
+procedure get(byref in arr[], word in i) is
+   _out = arr[i]
+end procedure
+
+var string s
+var byte buf[301]
+var pointer p as var byte
+
+s = "hello"
+buf[0] = 0x11
+buf[300] = 0x44
+p is buf[0]
+get(s, 1)
+_ck_str = _out
+regression_checkpoint()
+get(p, 300)
+_ck_ptr = _out

@@ -1,0 +1,82 @@
+-- ------------------------------------------------------
+-- Title: 16F18857 picsim witness — a parenthesized expression as a chain operand
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    A string chain or assignment operand may be a parenthesized
+--    expression: `S = (5 & "a")`, `S = 5 & (T)` and
+--    `S = (5 & "a") & "x"`, plus a parenthesized initializer
+--    `VAR STRING[4] D = (5 & "a")`.  All are fixed-destination stores, so
+--    no heap pragma is present.  Before the fix the operand parser accepted
+--    only identifiers and constants, and a leading `(` was an unexpected
+--    token.
+--
+-- @picsim_validate begin
+--
+-- steps: 6000000
+-- expect byte v_a0 53
+-- expect byte v_a1 97
+-- expect byte v_c0 53
+-- expect byte v_c1 122
+-- expect byte v_c2 122
+-- expect byte v_d0 53
+-- expect byte v_d1 97
+-- expect byte v_e0 53
+-- expect byte v_e1 97
+-- expect byte v_e2 120
+-- expect byte v__check_step 1
+--
+-- @picsim_validate end
+--
+-- ------------------------------------------------------
+
+include regression_16f18857_device
+
+alias led is pin_A0
+pin_A0_direction = OUTPUT
+
+include regression
+
+var string[8] A
+var string[8] B = "zz"
+var string[8] C
+var string[4] D = (5 & "a")
+var string[8] E
+var volatile byte a0 = 0
+var volatile byte a1 = 0
+var volatile byte c0 = 0
+var volatile byte c1 = 0
+var volatile byte c2 = 0
+var volatile byte d0 = 0
+var volatile byte d1 = 0
+var volatile byte e0 = 0
+var volatile byte e1 = 0
+var volatile byte e2 = 0
+
+procedure _run() is
+   regression_begin_run()
+   A = (5 & "a")
+   C = 5 & (B)
+   E = (5 & "a") & "x"
+   a0 = A[0]
+   a1 = A[1]
+   c0 = C[0]
+   c1 = C[1]
+   c2 = C[2]
+   d0 = D[0]
+   d1 = D[1]
+   e0 = E[0]
+   e1 = E[1]
+   e2 = E[2]
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+led = low
+
+forever loop
+end loop

@@ -5,8 +5,8 @@
 --
 -- Description:
 --   A byref formal aliases the actual's storage, so a pointer actual is a
---   view of its pointee: a byte pointer reports _is_byte(), a qword pointer
---   _is_qword(), and COUNT stays the pointee byte size.  There is no
+--   view of its pointee: a byte pointer reports _is_byte(a), a qword pointer
+--   _is_qword(a), and COUNT stays the pointee byte size.  There is no
 --   pointer-kind tag.
 --
 -- @gpsim_validate begin
@@ -31,7 +31,7 @@ var volatile byte q_cnt
 var volatile byte q_seen
 
 procedure bprobe(byref in a[]) is
-   if _is_byte() then
+   if _is_byte(a) then
       b_ok = 1
    end if
    b_cnt = byte(COUNT(a))
@@ -39,7 +39,7 @@ end procedure
 
 procedure qprobe(byref in a[]) is
    var qword v at a
-   if _is_qword() then
+   if _is_qword(a) then
       q_ok = 1
    end if
    q_cnt = byte(COUNT(a))

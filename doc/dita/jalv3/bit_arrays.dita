@@ -2,11 +2,11 @@
 <!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
 "topic.dtd">
 <topic id="bit_arrays" xml:lang="en-US">
-  <title>Native bit arrays</title>
+  <title>Bit arrays</title>
 
   <body>
-    <p>JALv3 stores arrays of BIT natively: one bit per element, packed
-    without padding. A BIT array of N elements occupies (N+7)/8 bytes of data
+    <p>JALv3 stores arrays of BIT packed: one bit per element, without
+    padding. A BIT array of N elements occupies (N+7)/8 bytes of data
     memory.</p>
 
     <codeblock>VAR BIT flags[16]

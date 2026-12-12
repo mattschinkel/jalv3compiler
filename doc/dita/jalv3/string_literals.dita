@@ -5,12 +5,33 @@
   <title>String Literals</title>
 
   <body>
-    <p>String literals are enclosed in quotation markes '"'...'"' and can be
-    used where ever an array of characters is allowed. The ASCII constant
-    escaping noted under, `Unnamed Constants,' applies to each character
-    within the string literal.</p>
+    <p>String literals are enclosed in double quotation marks
+    (<codeph>"..."</codeph>) and can be used wherever an array of characters
+    is allowed. Only the double quote delimits a literal: a single-quoted
+    form such as <codeph>'a'</codeph> is not JAL syntax (the compiler reports
+    an unexpected token), and an apostrophe is an ordinary character inside
+    a literal (<codeph>"it's"</codeph>). The ASCII constant escaping described
+    in <xref href="unnamed_constants.dita"/> applies to each character within
+    the literal.</p>
 
-    <p>Note that a string literal terminates with the first NUL characters
-    (0x00).</p>
+    <p>A one-character literal is a one-byte array carrying the string type.
+    In a numeric context it is that character's code:</p>
+
+    <codeblock>VAR BYTE c = "a"           -- 97
+VAR BYTE msg[3] = "abc"
+VAR BYTE first = msg[0]    -- 97
+IF x &gt;= "0" THEN ...      -- 48</codeblock>
+
+    <p>In a <codeph>&amp;</codeph> concatenation it is a string, so
+    <codeph>"a" &amp; 1</codeph> is "a1"; the character-code meaning is
+    written explicitly as <codeph>byte("a") &amp; 1</codeph>. See
+    <xref href="strings_dynamic.dita"/>.</p>
+
+    <p>A chain of literals is compile-time text: it folds to one constant
+    string (no heap) when every operand is constant. A literal stores
+    exactly the characters between its quotes, with no terminating zero; a
+    string's <em>text</em> ends at the first zero byte, which matters for a
+    zero-padded declaration such as <codeph>CONST STRING[8] C = "ab"</codeph>
+    (see <xref href="strings_fixed.dita"/>).</p>
   </body>
 </topic>

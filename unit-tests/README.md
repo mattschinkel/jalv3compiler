@@ -70,14 +70,15 @@ uses the default. ` --features` (alias `-v`) prints the effective modes:
 
 ```sh
 bin/beta/jalv3-x86-64 --features                       # fat pointers: on (always)
-JALV2_FAT_PTR3=FALSE bin/beta/jalv3-x86-64 --features  # 14H pointer width: 2-byte
+JALV2_ACCESS_AUDIT=1 bin/beta/jalv3-x86-64 --features  # access audit: on
 ```
 
 The fat-pointer engine is the only representation since 2026-11-24 (the
-default since 2026-11-11). `JALV2_FAT_POINTERS` is retired: an explicit `=0`
-is a compile error, any on value prints one `JALV2-RETIRED` notice and is
-ignored. The per-program 14H width choice is
-`pragma target fat_pointers 2byte` (`off` is an error).
+default since 2026-11-11), and the 14H pointer is always the 3-byte form.
+`JALV2_FAT_POINTERS` is retired: an explicit `=0` is a compile error, any on
+value prints one `JALV2-RETIRED` notice and is ignored. `pragma target
+fat_pointers` was removed: a program that still carries it gets one error
+naming the change.
 
 The `env_switches` pin covers the accepted sets, the one-warning contract,
 the retirement contract and the codegen consequence.

@@ -13,7 +13,17 @@
 
     <codeblock>          CONST target_clock = <i>cexpr</i></codeblock>
 
-    <p>Set the target clock rate to <i>cexpr</i> in Hz. The compiler only
-    needs this if the _usec_delay statement is used.</p>
+    <p>Set the target clock rate to <i>cexpr</i> in Hz. On the classic PIC
+    targets the compiler only needs this if the _usec_delay statement is
+    used.</p>
+
+    <p>On PIC32 and ESP32 it is the rate the program runs at, and the clock
+    solver checks that the oscillator source can produce it. State the source
+    with <xref href="target_oscillator.dita"/> and, on PIC32, the path through
+    the PLL with <xref href="target_osc.dita"/>:</p>
+
+    <codeblock>PRAGMA TARGET OSCILLATOR 20_000_000
+PRAGMA TARGET OSC EC_SPLL
+PRAGMA TARGET CLOCK 50_000_000</codeblock>
   </body>
 </topic>

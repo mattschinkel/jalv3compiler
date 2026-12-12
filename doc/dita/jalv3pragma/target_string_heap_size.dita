@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="target_string_heap_size" xml:lang="en-US">
+  <title>TARGET STRING_HEAP_SIZE</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA TARGET STRING_HEAP_SIZE <i>cexpr</i></codeblock>
+
+    <p>Sets the size in bytes of the heap that dynamic strings
+    (<codeph>VAR STRING</codeph>) are allocated from. The value is a constant
+    expression.</p>
+
+    <p>It must appear before the first dynamic string declaration and before
+    <codeph>strings_dynamic</codeph> is included, because that library
+    declares wrappers with string formals:</p>
+
+    <codeblock>PRAGMA TARGET STRING_HEAP_SIZE 255
+INCLUDE strings_dynamic
+
+VAR STRING name = "JALv3"
+VAR STRING out</codeblock>
+
+    <p>The heap holds every payload that is live at the same time together
+    with its block header, so it must be sized for the largest set of strings
+    the program keeps alive at once. A single literal that does not fit is a
+    compile error. When the declared heap is smaller than the literals
+    assigned in total, the compiler warns and names the recommended size
+    (payloads + headers + 25% headroom). The largest supported heap is 65535
+    bytes.</p>
+
+    <p>The older forms <codeph>PRAGMA STRING HEAP &lt;bytes&gt;</codeph> and
+    <codeph>CONST WORD _string_heap_size = ...</codeph> were removed; use this
+    pragma instead.</p>
+  </body>
+</topic>

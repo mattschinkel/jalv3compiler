@@ -46,7 +46,7 @@ var volatile byte out
 
 procedure qread(byref in a[]) is
    var qword v at a
-   if _is_qword() then
+   if _is_qword(a) then
       out = byte(v)
    else
       out = 0
@@ -71,10 +71,10 @@ include 18f4620
 var volatile byte out
 
 procedure kind(byref in a[]) is
-   if _is_qword() then
+   if _is_qword(a) then
       out = out | 0x01
    end if
-   if _is_byte() then
+   if _is_byte(a) then
       out = out | 0x02
    end if
 end procedure
@@ -99,7 +99,7 @@ var volatile byte out
 
 procedure qread(byref in a[]) is
    var qword v at a
-   if _is_qword() then
+   if _is_qword(a) then
       out = byte(v)
    else
       out = 0

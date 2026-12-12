@@ -6,7 +6,7 @@
 #
 #   1. the accepted on/off sets are case-insensitive and whitespace-tolerant
 #      (`FALSE` and ` 0 ` mean OFF, not the old "anything not 0 is ON") --
-#      carried by JALV2_FAT_PTR3, a live switch;
+#      carried by JALV2_ACCESS_AUDIT, a live switch;
 #   2. an invalid value is ONE stderr line with the stable code JALV2-SWITCH,
 #      the effective mode and the doc anchor, and the default is used;
 #   3. --features / -v report the effective modes and exit; the fat engine is
@@ -14,8 +14,8 @@
 #   4. the retirement contract: an explicit `JALV2_FAT_POINTERS=0` is a
 #      compile ERROR (one JALV2-RETIRED line, no image), an explicit on value
 #      is ONE notice and compiles, and the default is silent;
-#   5. the pragma contract (off refused, on/3byte/2byte accepted) lives in
-#      test_fat_pointer_deref.sh.
+#   5. the removed `pragma target fat_pointers` gets one error naming the
+#      change (test_fat_pointer_deref.sh).
 #
 # Usage: unit-tests/test_env_switches.sh [compiler]
 set -u
@@ -40,14 +40,14 @@ fail() {
   fails=$((fails + 1))
 }
 
-# --- 1. accepted sets (JALV2_FAT_PTR3: the live 14H width switch) ---------
-for spec in "JALV2_FAT_PTR3=FALSE:2-byte" "JALV2_FAT_PTR3= 0 :2-byte" \
-            "JALV2_FAT_PTR3=false:2-byte" "JALV2_FAT_PTR3=TRUE:3-byte" \
-            "JALV2_FAT_PTR3=1:3-byte" "JALV2_FAT_PTR3=on:3-byte"; do
+# --- 1. accepted sets (JALV2_ACCESS_AUDIT: a live boolean switch) --------
+for spec in "JALV2_ACCESS_AUDIT=FALSE:off" "JALV2_ACCESS_AUDIT= 0 :off" \
+            "JALV2_ACCESS_AUDIT=false:off" "JALV2_ACCESS_AUDIT=TRUE:on" \
+            "JALV2_ACCESS_AUDIT=1:on" "JALV2_ACCESS_AUDIT=on:on"; do
   envspec=${spec%:*}; want=${spec##*:}
   log="$WORK/f_${envspec//[^A-Za-z0-9]/_}.log"
   features "$log" "$envspec"
-  if grep -qE "14H pointer width : $want " "$log" \
+  if grep -qE "access audit      : $want " "$log" \
       && ! grep -q 'JALV2-SWITCH' "$log"; then
     echo "ok   accepted value: $envspec -> $want"
   else
@@ -57,7 +57,7 @@ done
 
 # --- 2. the default report ------------------------------------------------
 log="$WORK/default.log"
-( cd "$REPO" && env -u JALV2_FAT_POINTERS -u JALV2_FAT_PTR3 \
+( cd "$REPO" && env -u JALV2_FAT_POINTERS \
     "$CC" --features ) > "$log" 2>&1
 if grep -q 'fat pointers      : on  (always; JALV2_FAT_POINTERS is retired)' \
     "$log" \
@@ -69,20 +69,20 @@ fi
 
 # --- 3. the invalid-value contract (one JALV2-SWITCH line) ----------------
 log="$WORK/typo.log"
-features "$log" "JALV2_FAT_PTR3=flase"
+features "$log" "JALV2_ACCESS_AUDIT=flase"
 sw_ct=$(grep -c 'JALV2-SWITCH' "$log" || true)
 if [ "$sw_ct" -eq 1 ] \
-    && grep -q 'JALV2-SWITCH: JALV2_FAT_PTR3' "$log" \
+    && grep -q 'JALV2-SWITCH: JALV2_ACCESS_AUDIT' "$log" \
     && grep -q 'is not on/off' "$log" \
     && grep -q 'one-access-model.md#feature-switches' "$log" \
-    && grep -qE '14H pointer width : 3-byte ' "$log"; then
+    && grep -qE 'access audit      : off ' "$log"; then
   echo "ok   invalid value: one JALV2-SWITCH line and the default mode"
 else
   fail "invalid value contract (warnings=$sw_ct)" "$log"
 fi
 # the same typo through a compile (the switch is read many times): still one
 log="$WORK/typo_compile.log"
-( cd "$REPO" && JALV2_FAT_PTR3=flase "$CC" -s "$LIBS" -no-codfile \
+( cd "$REPO" && JALV2_ACCESS_AUDIT=flase "$CC" -s "$LIBS" -no-codfile \
     -asm "$WORK/typo.asm" -hex "$WORK/typo.hex" "$WIT14H" ) > "$log" 2>&1
 sw_ct=$(grep -c 'JALV2-SWITCH' "$log" || true)
 if [ "$sw_ct" -eq 1 ] && grep -q '^0 errors' "$log"; then

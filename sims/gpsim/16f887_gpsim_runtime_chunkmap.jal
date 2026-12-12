@@ -1,0 +1,65 @@
+-- ------------------------------------------------------
+-- Title: 16F887 gpsim witness: classic runtime chunk map (one formal, two layouts)
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    One open-array formal serves TWO different banked actuals, so it cannot
+--    carry a baked chunk map: it owns a runtime map that each call site fills
+--    with the active layout.  On the classic 14-bit core that walk must run
+--    through _fsr/STATUS<IRP> (there is no FSR0); before the classic walk
+--    existed the access emitted `_fsr0l`/`_fsr0h` and the compile failed.
+--
+--    `put` writes arr[0] and arr[last] (a runtime index), `get` reads them
+--    back through a const subscript and a runtime subscript, for a 120-byte
+--    and a 200-byte actual.  The writes land in big[0]/big[119] and
+--    big2[0]/big2[199] (0x11/0x22) and read back through the formal.
+--
+-- @gpsim_validate begin
+-- steps: 80000
+-- frequency_hz: auto
+-- expect byte v__check_step 3
+-- expect byte v__ck_w0 0x11
+-- expect byte v__ck_w1 0x22
+-- expect byte v__ck_w2 0x11
+-- expect byte v__ck_w3 0x22
+-- expect byte v__ck_lo 0x11
+-- expect byte v__ck_hi 0x22
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte _ck_lo = 0
+var volatile byte _ck_hi = 0
+var volatile byte _ck_w0 = 0
+var volatile byte _ck_w1 = 0
+var volatile byte _ck_w2 = 0
+var volatile byte _ck_w3 = 0
+
+procedure put(byte in out arr[], byte in last) is
+   arr[0] = 0x11
+   arr[last] = 0x22
+end procedure
+
+procedure get(byte in arr[], byte in last) is
+   _ck_lo = arr[0]
+   _ck_hi = arr[last]
+end procedure
+
+var byte big[120]
+var byte big2[200]
+
+put(big, 119)
+put(big2, 199)
+_ck_w0 = big[0]
+_ck_w1 = big[119]
+_ck_w2 = big2[0]
+_ck_w3 = big2[199]
+regression_checkpoint()
+get(big, 119)
+regression_checkpoint()
+get(big2, 199)
+regression_checkpoint()

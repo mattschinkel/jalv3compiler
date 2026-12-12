@@ -1,0 +1,12 @@
+-- negative: a byref predicate requires a value as its argument
+include 16f877
+
+procedure probe(byref in a[]) is
+   if _is_byte() then
+      porta = 1
+   end if
+end procedure
+
+var byte b
+
+probe(b)

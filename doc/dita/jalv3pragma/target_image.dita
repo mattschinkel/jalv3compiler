@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="target_image" xml:lang="en-US">
+  <title>TARGET IMAGE</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA TARGET IMAGE { PFM [ cexpr ] | BFM }</codeblock>
+
+    <p>Selects where a PIC32 application is placed in flash. It is placement
+    only: it does not change the configuration words or the startup code.</p>
+
+    <ul>
+      <li>PFM -- the application starts in program flash at 0x9D000000 (the
+      default) and the compiler adds its boot initialization and DEVCFG
+      words, unless an external bootloader owns them. An optional
+      constant expression moves the start of the application slot, for a
+      bootloader that keeps the first part of program flash for itself; the
+      address must be at or above 0x9D000000.</li>
+
+      <li>BFM -- the application starts at the reset vector 0xBFC00000, in
+      boot flash, with the configuration words included. This is the shape a
+      blank-chip programmer or an emulator expects.</li>
+    </ul>
+
+    <codeblock>PRAGMA TARGET IMAGE PFM             -- app at 0x9D000000
+PRAGMA TARGET IMAGE PFM 0x9D004000  -- app after a 16 KB bootloader
+PRAGMA TARGET IMAGE BFM             -- app at the reset vector</codeblock>
+
+    <p>Who owns the reset vector and the configuration words is a separate
+    decision: <codeph>PRAGMA BOOTLOADER</codeph> declares that an external
+    bootloader does, and <xref href="target_loader.dita"/> declares that the
+    image boots itself (the default). The two conflict, and so do PFM
+    followed by BFM and the reverse.</p>
+
+    <p>The pragma requires the PIC32 back end; on other targets it is an
+    error.</p>
+  </body>
+</topic>

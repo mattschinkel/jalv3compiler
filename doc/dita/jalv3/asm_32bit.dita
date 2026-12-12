@@ -42,17 +42,18 @@
     fixed application address) or a run-time value such as
     <codeph>WHEREIS(some_procedure)</codeph>. On PIC32 a label becomes
     <codeph>j</codeph> plus a delay slot, and an expression is
-    materialized in <codeph>$k0</codeph> then
-    <codeph>jr $k0</codeph>; on ESP32 the expression goes through
-    <codeph>a2</codeph> and <codeph>jx a2</codeph> (an ESP32 label
-    target is refused). The compiler still emits the code after the
-    statement, but that code never runs.</p>
+    materialized in <codeph>$k0</codeph> then <codeph>jr $k0</codeph>;
+    on ESP32 a label goes through <codeph>a5</codeph> and
+    <codeph>jx a5</codeph>, and an expression through <codeph>a2</codeph>
+    and <codeph>jx a2</codeph>. The compiler still emits the code after
+    the statement, but that code never runs.</p>
 
     <p>PIC32 operands are registers, constant expressions, memory
     references written <codeph>offset(base)</codeph>, the address of a
     JAL object, or a declared label. PIC32 registers may be written with
     or without the <codeph>$</codeph> (<codeph>$t0</codeph> or
-    <codeph>t0</codeph>) and by number (0-31); the usual names
+    <codeph>t0</codeph>), and by number with the <codeph>$</codeph>
+    (<codeph>$8</codeph>, 0-31); the usual names
     (<codeph>zero</codeph>, <codeph>at</codeph>,
     <codeph>v0</codeph>-<codeph>v1</codeph>,
     <codeph>a0</codeph>-<codeph>a3</codeph>,
@@ -65,9 +66,10 @@
 
     <p>A memory operand may name a JAL object directly, which is the
     32-bit counterpart of the classic "variable as a file register":
-    <codeph>sw $t0, counter</codeph>, <codeph>lw $t1, counter+4</codeph>,
-    <codeph>lw $t2, buffer[i]</codeph>. The object's address is
-    materialized in <codeph>$k1</codeph> and the instruction uses
+    <codeph>sw $t0, counter</codeph>, or an element of it,
+    <codeph>lw $t2, buffer[i]</codeph> (a constant or a runtime index).
+    The object's address is materialized in <codeph>$k1</codeph> and the
+    instruction uses
     <codeph>0($k1)</codeph>, so <codeph>$k1</codeph> is reserved inside
     such a statement. <codeph>LA rd, object</codeph> (or
     <codeph>LA rd, label</codeph>) materializes an address into a
@@ -84,7 +86,7 @@
     <p>A bit variable is not a plain memory operand; it is only accepted
     by these three mnemonics. PIC32 labels and branches:</p>
 
-    <codeblock>          LOCAL name[, name...]     -- declare, inside the block or before it
+    <codeblock>          LOCAL name[, name...]     -- declare inside the block, before use
           name:                     -- define
           j label                   jal label   |   call label
           beq rs, rt, label         bne rs, rt, label

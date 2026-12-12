@@ -1,0 +1,48 @@
+-- ----------------------------------------------------------------------------
+-- Title: 16F887 gpsim witness: store through a byref array formal fed a pointer
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    A byref array formal receives ONLY a plain pointer (no user array, so it
+--    gets no runtime chunk map) and stores through it: the pointer-class
+--    linear store must still work, and a later pointer-only read of the same
+--    formal must see the byte.  This is the path a formal with a runtime map
+--    deliberately bypasses (it walks the map's LINEAR marker instead), so it
+--    guards the plain pointer store.
+--
+-- @gpsim_validate begin
+-- expect byte v__check_step 1
+-- steps: 80000
+-- frequency_hz: auto
+-- expect byte v__ck_r0 0x44
+-- expect byte v__ck_r1 0x45
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte _out = 0
+var volatile byte _ck_r0 = 0
+var volatile byte _ck_r1 = 0
+
+procedure put(byref in out arr[], byte in i, byte in c) is
+   arr[i] = c
+end procedure
+procedure get(byref in arr[], byte in i) is
+   _out = arr[i]
+end procedure
+
+var byte b3
+var pointer p as var byte
+
+b3 = 0x33
+p is b3
+put(p, 0, 0x44)
+get(p, 0)
+_ck_r0 = _out
+put(p, 0, 0x45)
+get(p, 0)
+_ck_r1 = _out
+regression_checkpoint()

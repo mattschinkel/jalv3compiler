@@ -708,10 +708,11 @@ static void pic_chunk_desc_store(pfile_t *pf, cmd_t call_cmd,
   if (!mapv || (VARIABLE_NONE == mapv)) {
     /* the callee addresses this formal linearly (or with its baked layout),
      * so there is nothing to hand over -- EXCEPT a CLASSIC-core string
-     * view: its payload base cannot ride a map (no runtime-map walk
-     * exists), so hand it to the formal's per-formal cell instead (a
-     * plain register copy from this site's staged base; nothing the
-     * caller staged in W is disturbed) */
+     * view: with ONE layout its map is not built (the baked ladder walks
+     * the heap's chunks), so the payload base rides the formal's per-formal
+     * cell instead (a plain register copy from this site's staged base;
+     * nothing the caller staged in W is disturbed).  A view formal that
+     * needs a runtime map (two layouts) takes the map's base word below. */
     if (pic_var_openarray_formal_strview_fed(fv)) {
       variable_t cell;
       variable_t src;
@@ -791,7 +792,24 @@ static void pic_chunk_desc_store(pfile_t *pf, cmd_t call_cmd,
     }
   }
   if (!value_is_array(actual)) {
-    /* a non-array actual with no chain to copy: nothing to hand over */
+    /* a non-array actual with no chain to copy is a raw POINTER: it has no
+     * layout, but the formal may also be fed a string view (a view call
+     * wrote a full map).  Write count 0 -- the walk's LINEAR marker -- so
+     * this call addresses through the formal's pointer instead of walking
+     * the view's stale map. */
+    if (VARIABLE_BASE_UNKNOWN == variable_base_get(mapv, 0)) {
+      pfile_log(pf, PFILE_LOG_ERR,
+          "the runtime chunk map of open-array formal '%s' has no address",
+          variable_name_get(fv) ? variable_name_get(fv) : "?");
+      return;
+    }
+    mapval = value_alloc(mapv);
+    if (!mapval) {
+      return;
+    }
+    pic_instr_append_w_kn(pf, PIC_OPCODE_MOVLW, 0);
+    pic_instr_append_f(pf, PIC_OPCODE_MOVWF, mapval, 0);
+    value_release(mapval);
     return;
   }
   if (!cpair || (cpair->chunk_ct < 1)
@@ -7599,10 +7617,8 @@ void pic_fat_switch_check(pfile_t *pf)
       pfile_log(pf, PFILE_LOG_ERR,
           "JALV2-RETIRED: JALV2_FAT_POINTERS no longer selects the classic "
           "pointer representation; the fat engine is always on and the "
-          "classic images cannot be produced. Remove the switch (per "
-          "program: `pragma target fat_pointers 2byte` selects the 14H "
-          "2-byte form; "
-          "docs/designs/one-access-model.md#feature-switches)");
+          "classic images cannot be produced. Remove the switch "
+          "(docs/designs/one-access-model.md#feature-switches)");
     } else {
       fprintf(stderr,
           "JALV2-RETIRED: JALV2_FAT_POINTERS is retired; an off value is a "
@@ -7628,52 +7644,13 @@ boolean_t pic_fat_force_enabled(pfile_t *pf)
   return pic_env_on("JALV2_FAT_FORCE");
 }
 
-/* F4: does this program use the 14H 3-byte pointer form?  The env var is the
- * testing override; `pragma target fat_pointers 3byte` is the program's own
- * switch (value 2). */
-boolean_t pic_fat_ptr3_wanted(pfile_t *pf)
-{
-  value_t v;
-
-  /* F4 (measured 2026-11-09): the 3-byte form costs +1 byte of RAM per pointer
-   * and, on a 14H witness, 3 words LESS code than the 2-byte form (the 2-byte
-   * form pays an ANDLW mask on the offset's high byte).  It also removes the
-   * 3-id cap and the impossible auto-decision, so it is the DEFAULT.  A
-   * RAM-tight, pointer-dense program can still ask for 2-byte explicitly
-   * (`pragma target fat_pointers 2byte`, value 3). */
-  v = pfile_value_find(pf, PFILE_LOG_NONE, "target_fat_pointers");
-  if (v) {
-    int mode;
-
-    mode = (int) value_const_get(v);
-    value_release(v);
-    /* 1 = on, 2 = 3byte, 3 = 2byte; `off` is rejected by the pragma parser */
-    return (3 == mode) ? BOOLEAN_FALSE : BOOLEAN_TRUE;
-  }
-  {
-    const char *env;
-
-    env = getenv("JALV2_FAT_PTR3");
-    if (env && *env) {
-      /* an explicit override; an invalid value warns and keeps 3-byte */
-      return pic_env_on_default("JALV2_FAT_PTR3", BOOLEAN_TRUE);
-    }
-  }
-  /* no pragma, no override: 3-byte (the engine's only mode) */
-  return BOOLEAN_TRUE;
-}
-
 pic_fat_target_t pic_fat_target_kind(pfile_t *pf)
 {
   if (pic_is_16bit(pf)) {
     return PIC_FAT_TARGET_18;
   }
   if (pic_is_14bit_hybrid(pf)) {
-    /* F4: the 3-byte form, when the size toggle selects it */
-    if (pic_fat_ptr3_wanted(pf)) {
-      return PIC_FAT_TARGET_14H3;
-    }
-    return PIC_FAT_TARGET_14H;
+    return PIC_FAT_TARGET_14H3;
   }
   return PIC_FAT_TARGET_CLASSIC;
 }
@@ -7702,8 +7679,8 @@ variable_sz_t pic_pointer_size_get(pfile_t *pf)
       value_release(chipdef);
     }
   }
-  if (pic_is_14bit_hybrid(pf) && pic_fat_ptr3_wanted(pf)) {
-    /* F4: the 3-byte 14H form (14H3), selected by the size toggle */
+  if (pic_is_14bit_hybrid(pf)) {
+    /* 14H always uses the 3-byte pointer form */
     return 3;
   }
   {

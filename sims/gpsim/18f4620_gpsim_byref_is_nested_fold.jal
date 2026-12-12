@@ -30,9 +30,9 @@ procedure sink(byref in a[]) is
    var byte x
    var byte y
    x = a[0]
-   if _is_array() then
+   if _is_array(a) then
       y = a[1]
-      if _is_string() then
+      if _is_string(a) then
          out = 0xAA
       else
          out = x

@@ -21,7 +21,6 @@
 include 16f18857
 pragma target clock 4_000_000
 pragma target WDT DISABLED
-pragma target fat_pointers on
 
 var volatile byte big[200]
 var byte i

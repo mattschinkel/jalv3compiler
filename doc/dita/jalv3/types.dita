@@ -133,8 +133,31 @@
     <p>The larger types, [S]WORD, [S]DWORD, [S]QWORD, and [S]OWORD are simply
     derived from the base types using the width specifier. For example, WORD
     is equivalent to BYTE*2, the later can be used interchangeably with the
-    former. See <xref href="wide_integers.dita"/> for the 64-bit and 128-bit
-    types.</p>
+    former; QWORD is BYTE*8 and OWORD is BYTE*16, and the signed types add
+    the SIGNED attribute to the same widths.</p>
+
+    <p>The 64-bit and 128-bit types are ordinary integer types: they may be
+    used in expressions, arrays, records, procedure parameters, and as
+    pointer pointee contracts. A wide literal may be decimal (underscores are
+    allowed as digit separators) or hexadecimal with a 0x prefix; a leading
+    minus sign makes a signed value. Arithmetic, shifts, bitwise operators
+    and comparisons work on the full width, and a narrower operand is
+    promoted to the wider type when operands of different widths meet.</p>
+
+    <codeblock>CONST QWORD GOLDEN = 0x9E3779B97F4A7C15
+VAR QWORD total = 0
+VAR SQWORD delta = -1
+
+total = total + 0x1111111111111111
+IF total &gt; GOLDEN THEN
+   total = total &lt;&lt; 1
+END IF</codeblock>
+
+    <p>A wide value occupies contiguous bytes in data memory, least
+    significant byte first, so a byte overlay can inspect or fill it, and
+    COUNT returns its storage width in bytes: 8 for a QWORD, 16 for an
+    OWORD. See <xref href="count.dita"/> for the width and
+    <xref href="text_conversion.dita"/> for the casts.</p>
 
     <p>Floating point arithmetic is *very* expensive in terms of both code and
     data and should best be avoided. JALv3 implements IEEE 754 single

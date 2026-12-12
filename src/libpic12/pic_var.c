@@ -93,6 +93,10 @@ typedef struct pic_var_formal_map_ {
   /* string-view map format: [count][base lo,hi][entries] -- the walk adds
    * the base word to the index (user arrays fill it with 0) */
   boolean_t                    strview;
+  /* this formal can also be fed a raw POINTER actual: a call site then
+   * writes count 0 ("linear": address through the formal's pointer), and
+   * the walk needs the count==0 branch */
+  boolean_t                    linear;
 } pic_var_formal_map_t;
 
 /* one call site whose open-array actual is a string payload view: the
@@ -188,6 +192,11 @@ typedef struct pic_var_state_ {
                                                 * index argument (2 bytes) */
   variable_t                   chunk_g_base;
   variable_t                   chunk_g_span1;
+  /* the scratch could not be created (RAM exhausted at the pass that first
+   * asked): remember it, or every later pass re-registers the names and
+   * cascades "previously defined"/"internal error" over the one real
+   * diagnostic */
+  boolean_t                    chunk_g_broken;
   variable_t                   whereis_scratch; /* runtime slot WHEREIS
                                                  * resolution (pointer size) */
   boolean_t                    refused;
@@ -285,6 +294,8 @@ void pic_var_banked_access_bump(variable_t var)
   }
 }
 
+/* NOTE: registers under `var` ITSELF (the registration key, no master
+ * resolution) -- see pic_variable_chunk_map_key. */
 static void pic_variable_chunk_map_set(pfile_t *pf, variable_t var,
     variable_ct_t ct, const variable_base_t *base, const variable_sz_t *sz)
 {
@@ -329,13 +340,44 @@ static void pic_variable_chunk_map_set(pfile_t *pf, variable_t var,
   pic_var.chunk_maps = map;
 }
 
+/* ONE rule for which variable keys a chunk map.
+ *
+ * The map describes the STORAGE of a variable, and a byref call actual is a
+ * `_byrefargN` VIEW whose storage is its master's (the real array), so every
+ * ACCESS lookup resolves the variable to that root.  set/clear are the
+ * exception by design: they operate on the REGISTRATION key itself, because a
+ * per-member map belongs to the view variable that owns it (the group
+ * placement registers one for each member) and must not be moved onto the
+ * master.  Every lookup goes through pic_variable_chunk_map_find or, when the
+ * exact registration matters, pic_variable_chunk_map_find_exact -- never a
+ * raw `map->var == var` scan (that mismatch was the 2026-12-09 hang). */
+static variable_t pic_variable_chunk_map_key(variable_t var)
+{
+  while (variable_master_get(var)) {
+    var = variable_master_get(var);
+  }
+  return var;
+}
+
+/* the map registered for THIS variable (no master resolution) */
+static pic_variable_chunk_map_t *pic_variable_chunk_map_find_exact(
+    variable_t var)
+{
+  pic_variable_chunk_map_t *map;
+
+  for (map = pic_var.chunk_maps; map; map = map->link) {
+    if (map->var == var) {
+      return map;
+    }
+  }
+  return 0;
+}
+
 static pic_variable_chunk_map_t *pic_variable_chunk_map_find(variable_t var)
 {
   pic_variable_chunk_map_t *map;
 
-  while (variable_master_get(var)) {
-    var = variable_master_get(var);
-  }
+  var = pic_variable_chunk_map_key(var);
   for (map = pic_var.chunk_maps; map; map = map->link) {
     if (map->var == var) {
       return map;
@@ -347,7 +389,9 @@ static pic_variable_chunk_map_t *pic_variable_chunk_map_find(variable_t var)
 /* Drop a variable's chunk map (if any).  Placement re-runs under the layout
  * trials; a variable the window layout placed multi-bank keeps its map after
  * the baseline is re-installed unless it is cleared first, so the stale
- * multi-bank map leaked into the final single-bank layout. */
+ * multi-bank map leaked into the final single-bank layout.
+ * NOTE: clears the map registered under `var` ITSELF (the registration key,
+ * no master resolution) -- see pic_variable_chunk_map_key. */
 static void pic_variable_chunk_map_clear(variable_t var)
 {
   pic_variable_chunk_map_t **pprev;
@@ -804,6 +848,10 @@ static void pic_var_late_track(variable_t var)
   pic_var.late_used++;
 }
 
+/* defined with the shared-flag helpers below; the final-layout re-placement
+ * must re-derive the flag (the emitter skips a bank select for it) */
+static void pic_variable_shared_flag_one(pfile_t *pf, variable_t vptr);
+
 /* called right after the FINAL layout is installed, before the pass that
  * emits it: place every late variable whose address belongs to an older
  * layout again (its bytes came back as free space in the new one) */
@@ -826,6 +874,14 @@ void pic_var_late_replace_all(pfile_t *pf)
             variable_name_get(pic_var.late[ii].var) ?
               variable_name_get(pic_var.late[ii].var) : "?",
             (unsigned) variable_sz_get(pic_var.late[ii].var));
+      } else {
+        /* the flag is a placement property and the emitter skips the bank
+         * select for it: re-derive it at the (final) new address, or a
+         * scratch moved out of the shared window keeps the flag and every
+         * access to it selects the wrong bank (the chunk-walk temp grew from
+         * 0x7e to 0x1ce and the 14H string view walked with BSR=0). */
+        variable_flag_clr(pic_var.late[ii].var, VARIABLE_FLAG_SHARED);
+        pic_variable_shared_flag_one(pf, pic_var.late[ii].var);
       }
       pic_var.late[ii].gen = pic_var.place_gen;
     }
@@ -877,6 +933,9 @@ static variable_t pic_var_chunk_global_create(pfile_t *pf, const char *name,
 boolean_t pic_var_chunk_walk_globals_get(pfile_t *pf, variable_t *cnt,
     variable_t *base, variable_t *span)
 {
+  if (pic_var.chunk_g_broken) {
+    return BOOLEAN_FALSE;
+  }
   if (!pic_var.chunk_g_cnt) {
     pic_var.chunk_g_cnt   = pic_var_chunk_global_create(pf,
         "_pic_chunk_cnt", 1);
@@ -892,6 +951,11 @@ boolean_t pic_var_chunk_walk_globals_get(pfile_t *pf, variable_t *cnt,
   }
   if (!pic_var.chunk_g_cnt || !pic_var.chunk_g_base
       || !pic_var.chunk_g_span1 || !pic_var.chunk_g_t) {
+    /* the create already logged the real reason (typically "no space" at
+     * the first pass that asked); do not retry in a later pass -- the
+     * names are registered by then and a retry only cascades
+     * "previously defined" / "internal error" over the one diagnostic */
+    pic_var.chunk_g_broken = BOOLEAN_TRUE;
     return BOOLEAN_FALSE;
   }
   *cnt  = pic_var.chunk_g_cnt;
@@ -1201,6 +1265,25 @@ variable_t pic_var_openarray_formal_map_get(variable_t formal)
   }
   ent = pic_var_formal_map_find(formal);
   return ent ? ent->map : VARIABLE_NONE;
+}
+
+void pic_var_openarray_formal_linear_set(variable_t formal, boolean_t linear)
+{
+  pic_var_formal_map_t *ent;
+
+  ent = pic_var_formal_map_find(formal);
+  if (ent) {
+    ent->linear = (linear && (VARIABLE_NONE != ent->map))
+      ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+  }
+}
+
+boolean_t pic_var_openarray_formal_linear_get(variable_t formal)
+{
+  pic_var_formal_map_t *ent;
+
+  ent = pic_var_formal_map_find(formal);
+  return (ent && ent->linear) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
 }
 
 boolean_t pic_var_openarray_formal_strview_get(variable_t formal)
@@ -1533,28 +1616,33 @@ static void pic_variable_chunk_map_copy(pfile_t *pf, variable_t src,
   if (src == dst) {
     return;
   }
-  for (map = pic_var.chunk_maps; map; map = map->link) {
-    if (map->var == src) {
-      /* AMBIGUOUS FORMAL (2026-11-02): the callee body is emitted once and
-       * its subscripts key off the FORMAL's chunk map, so a formal that
-       * serves two different multi-bank actuals can only walk one of them.
-       * The second call then reads the first actual's memory -- silently:
-       * a second `print_string(dev, <heap string>)` printed the first
-       * string's text (found on Rob's 16F1825 program, where a
-       * `_string_heap_size` over one bank makes the `_strargN`
-       * marshalling buffer multi-bank).  Refuse instead of mis-addressing;
-       * the trigger is one axis the author controls (buffer size), so the
-       * message names it. */
-      pic_variable_chunk_map_set(pf, dst, map->ct, map->base, map->sz);
-      {
-        pic_variable_chunk_map_t *copied;
+  /* The copy must succeed exactly when the caller's find succeeded: take a
+   * per-member map registered on the view itself first (the most precise
+   * description of the view), otherwise resolve to the storing variable --
+   * the same key rule pic_variable_chunk_map_find uses. */
+  map = pic_variable_chunk_map_find_exact(src);
+  if (!map) {
+    map = pic_variable_chunk_map_find(src);
+  }
+  if (map) {
+    /* AMBIGUOUS FORMAL (2026-11-02): the callee body is emitted once and
+     * its subscripts key off the FORMAL's chunk map, so a formal that
+     * serves two different multi-bank actuals can only walk one of them.
+     * The second call then reads the first actual's memory -- silently:
+     * a second `print_string(dev, <heap string>)` printed the first
+     * string's text (found on Rob's 16F1825 program, where a
+     * `_string_heap_size` over one bank makes the `_strargN`
+     * marshalling buffer multi-bank).  Refuse instead of mis-addressing;
+     * the trigger is one axis the author controls (buffer size), so the
+     * message names it. */
+    pic_variable_chunk_map_set(pf, dst, map->ct, map->base, map->sz);
+    {
+      pic_variable_chunk_map_t *copied;
 
-        copied = pic_variable_chunk_map_find(dst);
-        if (copied) {
-          copied->owner = src;
-        }
+      copied = pic_variable_chunk_map_find(dst);
+      if (copied) {
+        copied->owner = src;
       }
-      return;
     }
   }
 }
@@ -1616,6 +1704,7 @@ static boolean_t pic_var_formal_map_resize(pfile_t *pf, variable_t formal,
   ent->formal = formal;
   ent->map    = map;
   ent->strview = pic_var_openarray_formal_strview_fed(formal);
+  ent->linear  = BOOLEAN_FALSE;
   return BOOLEAN_TRUE;
 }
 
@@ -1660,6 +1749,9 @@ typedef struct pic_var_u3_formal_ {
   boolean_t       differ;
   boolean_t       over_cap;
   boolean_t       strview_fed;
+  /* a pass-on pair with no layout of its own (a raw pointer actual): the
+   * calibration for the map's LINEAR marker (count 0) */
+  boolean_t       linear_fed;
   variable_ct_t   sv_piece_max;
   variable_sz_t   passon_need;
   boolean_t       first_valid;
@@ -1742,6 +1834,7 @@ static void pic_var_u3_formals_rebuild(pic_var_u3_pair_t *pairs,
       f->differ       = BOOLEAN_FALSE;
       f->over_cap     = BOOLEAN_FALSE;
       f->strview_fed  = BOOLEAN_FALSE;
+      f->linear_fed   = BOOLEAN_FALSE;
       f->sv_piece_max = 0;
       f->passon_need  = 0;
       f->first_valid  = BOOLEAN_FALSE;
@@ -1812,6 +1905,12 @@ static void pic_var_u3_formals_rebuild(pic_var_u3_pair_t *pairs,
       variable_t src;
       variable_sz_t ssz;
 
+      /* a raw pointer actual hands over no layout: the fill marks the map
+       * LINEAR so the callee addresses through the pointer */
+      if (!pic_var_openarray_formal_strview_fed(pair->actual)) {
+        f->linear_fed = BOOLEAN_TRUE;
+      }
+
       src = pic_var_openarray_formal_map_get(pair->actual);
       if (VARIABLE_NONE != src) {
         ssz = variable_sz_get(src);
@@ -1844,15 +1943,45 @@ static variable_sz_t pic_var_u3_formal_need(pfile_t *pf,
           ? variable_name_get(f->formal) : "?");
   }
   need = 0;
-  if (f->chunked && f->differ && (f->max_ct <= PIC_CHUNK_MAP_MAX)) {
+  if ((f->differ || f->linear_fed)
+      && (f->chunked || f->strview_fed)
+      && (f->max_ct <= PIC_CHUNK_MAP_MAX)) {
+    /* A STRING-VIEW formal needs the runtime map even when neither layout is
+     * chunked: the view carries a per-call base word, so two layouts that
+     * differ only in their single chunk's base/size (a small heap vs a
+     * single-bank user array) still cannot share one baked map -- the baked
+     * map would be the heap's, and the array access would walk it.  A formal
+     * that can also be fed a raw pointer needs the map even with ONE layout:
+     * the pointer call writes the LINEAR marker into it. */
     need = (variable_sz_t) (1 + 3 * f->max_ct);
   }
-  if ((pic_is_16bit(pf) || pic_is_14bit_hybrid(pf)) && f->strview_fed) {
-    if ((f->sv_piece_max >= 1) && (f->sv_piece_max <= PIC_CHUNK_MAP_MAX)) {
+  /* The STRING-VIEW format has a 4-byte header (base word + pad, entries at
+   * +4) and holds one 3-byte entry per ACTIVE layout chunk.  The entries can
+   * come from a plain pair (ct chunks, e.g. a banked user array sharing the
+   * formal) or from a string-view pair (its runs split at 255 bytes, so
+   * `sv_piece_max` can exceed that pair's own ct), so the size must cover the
+   * WIDEST of both counts.  Sizing by `sv_piece_max` alone let the fill of a
+   * 3-chunk array layout run three bytes past a 1 + 3*ct buffer into the
+   * neighbouring walk scratch (the 2026-12-10 mixed small-heap defect). */
+  {
+    variable_ct_t entries;
+
+    entries = (f->max_ct > f->sv_piece_max) ? f->max_ct : f->sv_piece_max;
+    if ((entries >= 1) && (entries <= PIC_CHUNK_MAP_MAX)) {
       variable_sz_t svneed;
 
-      svneed = (variable_sz_t) (4 + 3 * f->sv_piece_max);
-      if (svneed > need) {
+      svneed = (variable_sz_t) (4 + 3 * entries);
+      if ((pic_is_16bit(pf) || pic_is_14bit_hybrid(pf)) && f->strview_fed
+          && (svneed > need)) {
+        /* 16-bit/14H use the runtime map for a string view even when its
+         * layout does not change between call sites */
+        need = svneed;
+      }
+      if ((need > 0) && f->strview_fed && (svneed > need)) {
+        /* CLASSIC cores: a single-layout view keeps the baked heap map and
+         * the per-formal base cell (no runtime map), but a view formal that
+         * also needs one gets the string-view header from the call-site fill
+         * and must be sized for it. */
         need = svneed;
       }
     }
@@ -2088,9 +2217,11 @@ void pic_var_chunk_prepare_emit(pfile_t *pf)
       map = pic_var_openarray_formal_map_get(formal);
       if ((VARIABLE_NONE != map)
           && (variable_sz_get(map) >= need)) {
+        pic_var_openarray_formal_linear_set(formal, formals[fi].linear_fed);
         continue;
       }
       if (pic_var_formal_map_resize(pf, formal, need)) {
+        pic_var_openarray_formal_linear_set(formal, formals[fi].linear_fed);
         changed = BOOLEAN_TRUE;
       }
     }
@@ -2163,8 +2294,10 @@ void pic_var_chunk_prepare_emit(pfile_t *pf)
 
     pair = &pairs[pi];
     if ((pair->flags & CMD_BRANCH_PAIR_FLAG_PASSON) && !pair->reported
-        && (pic_var_openarray_formal_strview_fed(pair->formal)
-          || pic_var_openarray_formal_strview_fed(pair->actual))) {
+        && (pic_var_openarray_formal_strview_fed(pair->actual)
+          || (pic_var_openarray_formal_strview_fed(pair->formal)
+            && (VARIABLE_NONE
+              != pic_var_openarray_formal_map_get(pair->actual))))) {
       pair->reported = BOOLEAN_TRUE;
       pfile_log(pf, PFILE_LOG_ERR,
           "an open-array parameter bound to a string cannot be passed "
@@ -2358,7 +2491,12 @@ static void pic_var_chunk_map_propagate(pfile_t *pf, variable_t var)
             && pic_variable_chunk_map_find(src)
             && !pic_variable_chunk_map_find(dst)) {
           pic_variable_chunk_map_copy(pf, src, dst);
-          changed = BOOLEAN_TRUE;
+          /* only a copy that actually landed is progress: a lookup that
+           * cannot find the source (or an allocation failure) must not
+           * keep the fixpoint spinning */
+          if (pic_variable_chunk_map_find(dst)) {
+            changed = BOOLEAN_TRUE;
+          }
         }
       }
     }
@@ -5433,6 +5571,69 @@ static void pic_variable_alloc_no_reuse(pfile_t *pf)
  * but then it missed variables hand placed in a region marked
  * "SHARED"
  */
+/* Is the variable's CURRENT placement inside a `pragma shared` range and
+ * wholly accessible there?  The SHARED flag is a placement snapshot (the
+ * emitter uses it to skip a bank select), so a scratch that was re-placed
+ * after the snapshot can keep a flag its address no longer justifies; the
+ * emitter re-derives the answer from the address through this predicate. */
+static boolean_t pic_variable_shared_ok(pfile_t *pf, variable_t vptr)
+{
+  variable_base_t base;
+  boolean_t       ok;
+
+  ok = BOOLEAN_FALSE;
+  if (vptr && !variable_master_get(vptr)) {
+    base = variable_base_get(vptr, 0);
+    if (VARIABLE_BASE_UNKNOWN != base) {
+      pic_bank_info_t *bank;
+      variable_sz_t    need;
+
+      need = pic_variable_storage_need_get(pf, vptr, 0);
+      for (bank = pic_var.map.shared_pragma;
+           bank && !((bank->lo <= base) && (base <= bank->hi));
+           bank = bank->link)
+        ;
+      if (bank && need > 0U
+          && (base + need - 1U) <= bank->hi) {
+        ok = BOOLEAN_TRUE;
+        if (pic_is_16bit(pf)) {
+          /* a=0 (Access) validity inside a `pragma shared` range:
+           * f = addr & 0xff must select the window the range
+           * declares. A range starting at page offset 0x00-0x5f is
+           * an Access RAM window; f > 0x5f there would select the
+           * SFR window instead (classic 0x0-0x7f, v6 0x500-0x55f).
+           * A range starting at page offset 0x60-0xff is an Access
+           * SFR window, valid through its page end (classic
+           * 0xf60-0xfff, v6 0x460-0x4ff). */
+          variable_base_t limit;
+
+          limit = bank->lo & ~(variable_base_t) 0xffU;
+          limit += ((bank->lo & 0xffU) < 0x60U)
+            ? (variable_base_t) 0x5fU : (variable_base_t) 0xffU;
+          if (limit > bank->hi) {
+            limit = bank->hi;
+          }
+          if ((base + need - 1U) > limit) {
+            ok = BOOLEAN_FALSE;
+          }
+        }
+      }
+    }
+  }
+  return ok;
+}
+
+/* Flag ONE variable SHARED when its current placement lies inside a
+ * `pragma shared` range and the whole object is accessible there.  The flag
+ * is a placement property, not a declaration: it must be re-derived whenever
+ * a variable moves (see pic_variable_late_alloc). */
+static void pic_variable_shared_flag_one(pfile_t *pf, variable_t vptr)
+{
+  if (pic_variable_shared_ok(pf, vptr)) {
+    variable_flag_set(vptr, VARIABLE_FLAG_SHARED);
+  }
+}
+
 static void pic_variable_shared_set(pfile_t *pf)
 {
   pfile_proc_t *proc;
@@ -5450,51 +5651,7 @@ static void pic_variable_shared_set(pfile_t *pf)
       for (vptr = pfile_block_variable_list_head(blk);
           vptr;
           vptr = variable_link_get(vptr)) {
-        if (!variable_master_get(vptr)) {
-          variable_base_t base;
-
-          base = variable_base_get(vptr, 0);
-          if (VARIABLE_BASE_UNKNOWN != base) {
-            pic_bank_info_t *bank;
-            variable_sz_t    need;
-
-            need = pic_variable_storage_need_get(pf, vptr, 0);
-            for (bank = pic_var.map.shared_pragma;
-                 bank && !((bank->lo <= base) && (base <= bank->hi));
-                 bank = bank->link)
-              ;
-            if (bank && need > 0U
-                && (base + need - 1U) <= bank->hi) {
-              boolean_t set_shared;
-
-              set_shared = BOOLEAN_TRUE;
-              if (pic_is_16bit(pf)) {
-                /* a=0 (Access) validity inside a `pragma shared` range:
-                 * f = addr & 0xff must select the window the range
-                 * declares. A range starting at page offset 0x00-0x5f is
-                 * an Access RAM window; f > 0x5f there would select the
-                 * SFR window instead (classic 0x0-0x7f, v6 0x500-0x55f).
-                 * A range starting at page offset 0x60-0xff is an Access
-                 * SFR window, valid through its page end (classic
-                 * 0xf60-0xfff, v6 0x460-0x4ff). */
-                variable_base_t limit;
-
-                limit = bank->lo & ~(variable_base_t) 0xffU;
-                limit += ((bank->lo & 0xffU) < 0x60U)
-                  ? (variable_base_t) 0x5fU : (variable_base_t) 0xffU;
-                if (limit > bank->hi) {
-                  limit = bank->hi;
-                }
-                if ((base + need - 1U) > limit) {
-                  set_shared = BOOLEAN_FALSE;
-                }
-              }
-              if (set_shared) {
-                variable_flag_set(vptr, VARIABLE_FLAG_SHARED);
-              }
-            }
-          }
-        }
+        pic_variable_shared_flag_one(pf, vptr);
       }
     }
   }
@@ -5536,6 +5693,13 @@ boolean_t pic_variable_late_alloc(pfile_t *pf, variable_t var)
 
     rc = pic_variable_alloc_one(pf, PFILE_PROC_NONE, var);
     if (rc) {
+      /* The flag is a placement property (the emitter skips a bank select
+       * for a SHARED variable).  A re-placed scratch can leave the shared
+       * window -- the chunk-walk temp grew out of 0x70..0x7f to 0x1cb and
+       * kept the flag, so every access to it skipped its MOVLB and the
+       * bank-0 store landed in the wrong bank (2026-12-10 14H defect). */
+      variable_flag_clr(var, VARIABLE_FLAG_SHARED);
+      pic_variable_shared_flag_one(pf, var);
       pic_var_late_track(var);
     }
     return rc;

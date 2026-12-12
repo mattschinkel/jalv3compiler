@@ -5,11 +5,37 @@
   <title>2.1. BOOTLOADER</title>
 
   <body>
-    <p>Format:</p>
+    <p>Format, classic PIC:</p>
 
     <codeblock>          PRAGMA BOOTLOADER { BLOADER | LONG_START | LOADER18 [ <i>cexpr</i> ] |
                               RICKPIC }</codeblock>
 
-    <p>Set the user code preamble as follows:</p>
+    <p>Format, PIC32 and ESP32:</p>
+
+    <codeblock>          PRAGMA BOOTLOADER <i>cexpr</i></codeblock>
+
+    <p>The classic PIC forms set the user code preamble as follows:</p>
+
+    <p>On PIC32, <codeph>PRAGMA BOOTLOADER</codeph> with an address builds the
+    program as an application for an external bootloader, starting at that
+    program-flash address (for example 0x9D000000). The bootloader is assumed
+    to own the reset vector and the configuration words, so the image carries
+    no boot block and no fuses. The address is required in this form; the
+    legacy <xref href="bootloader_pic32.dita"/> spelling accepts it
+    optionally.</p>
+
+    <p>On ESP32 the same form places the image at a flash offset so it can be
+    flashed beside an existing bootloader (for example 0x10000), instead of
+    the ROM boot slot.</p>
+
+    <codeblock>PRAGMA BOOTLOADER 0x9D000000   -- PIC32: app for an external loader
+PRAGMA BOOTLOADER 0x10000      -- ESP32: app beside a bootloader</codeblock>
+
+    <p>On PIC32 this form cannot be combined with
+    <xref href="target_loader.dita"/> (which declares a self-booting image) or
+    with <codeph>PRAGMA TARGET IMAGE BFM</codeph> (which puts the application
+    in boot flash); the compiler reports the conflict. The command-line
+    <codeph>-bootloader</codeph> option sets the same PIC32 address and takes
+    precedence over this pragma.</p>
   </body>
 </topic>

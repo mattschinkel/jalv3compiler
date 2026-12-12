@@ -71,16 +71,16 @@ procedure probe(byref in arr[]) is
    _p_byte = 0
    _p_dword = 0
    _p_arr = 0
-   if _is_word() then
+   if _is_word(arr) then
       _p_word = 1
    end if
-   if _is_byte() then
+   if _is_byte(arr) then
       _p_byte = 1
    end if
-   if _is_dword() then
+   if _is_dword(arr) then
       _p_dword = 1
    end if
-   if _is_array() then
+   if _is_array(arr) then
       _p_arr = 1
    end if
    _p_cnt = byte(COUNT(arr))

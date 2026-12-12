@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="byref_clone" xml:lang="en-US">
+  <title>BYREF_CLONE</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA BYREF_CLONE { ON | OFF }</codeblock>
+
+    <p>Used inside a procedure or function that has a byref parameter. Such a
+    procedure normally compiles to one body that branches on the hidden type
+    tag, and is not cloned. <codeph>ON</codeph> opts it back into the
+    string-flavor clone: in the clone the parameter is re-typed as a string,
+    so a predicate naming it, such as <codeph>_is_string(text)</codeph> when
+    the formal is <codeph>text</codeph>, is statically true and the other
+    predicates are statically false there.</p>
+
+    <p>OFF clears the setting; the default is off. The pragma is usually the
+    first line of the body:</p>
+
+    <codeblock>PROCEDURE emit(byref in text[]) IS
+   PRAGMA BYREF_CLONE ON
+   ...
+END PROCEDURE</codeblock>
+
+    <p>It is the one pragma that may appear in a procedure body without making
+    that body ineligible for cloning. Used outside a procedure or function it
+    is an error. See the <codeph>byref</codeph> chapter of the language
+    manual for the tag model and the clone rules themselves.</p>
+  </body>
+</topic>

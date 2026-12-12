@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Author: Matthew Schinkel, Copyright (c) 2026, all rights reserved.
 # Regression pin: a folded `_is_*' used as an operand of `&`/`|` with a
-# runtime condition must disappear -- `_is_array() & (x == 0)' compiles to
+# runtime condition must disappear -- `_is_array(a) & (x == 0)' compiles to
 # the same code as `x == 0'.  A mixed-actual twin keeps the runtime tag.
 #
 # Usage: test_byref_is_fold_logical.sh [compiler]
@@ -47,7 +47,7 @@ var volatile byte out
 procedure sink(byref in a[]) is
    var byte x
    x = a[0]
-   if _is_array() & (x == 0) then
+   if _is_array(a) & (x == 0) then
       out = 1
    else
       out = 2
@@ -93,7 +93,7 @@ var volatile byte out
 procedure sink(byref in a[]) is
    var byte x
    x = a[0]
-   if _is_array() & (x == 0) then
+   if _is_array(a) & (x == 0) then
       out = 1
    else
       out = 2
@@ -136,5 +136,5 @@ grep -q '_tag' "$WORK/fold/probe.asm" && {
   exit 1
 }
 
-echo "ok   _is_array() & cond folds to cond (${fold}B)"
+echo "ok   _is_array(a) & cond folds to cond (${fold}B)"
 echo "ok   mixed types keep the runtime tag (${mixed}B)"

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="count" xml:lang="en-US">
+  <title>COUNT</title>
+
+  <body>
+    <p>COUNT reports the size of its operand. It is an ordinary operator and
+    may be used wherever a value is expected, including comparisons,
+    concatenations, and procedure arguments. What is counted depends on the
+    kind of operand:</p>
+
+    <table>
+      <title>COUNT results</title>
+
+      <tgroup cols="2" colsep="1" rowsep="1">
+        <tbody>
+          <row>
+            <entry><b>Operand</b></entry>
+
+            <entry><b>COUNT returns</b></entry>
+          </row>
+
+          <row>
+            <entry>array variable, or fixed-size array formal</entry>
+
+            <entry>the number of elements</entry>
+          </row>
+
+          <row>
+            <entry>open-array formal</entry>
+
+            <entry>the number of elements passed by the caller</entry>
+          </row>
+
+          <row>
+            <entry>dynamic string</entry>
+
+            <entry>the current number of characters</entry>
+          </row>
+
+          <row>
+            <entry>fixed-capacity string[N]</entry>
+
+            <entry>the capacity N</entry>
+          </row>
+
+          <row>
+            <entry>scalar variable or constant</entry>
+
+            <entry>the storage width in bytes</entry>
+          </row>
+        </tbody>
+      </tgroup>
+    </table>
+
+    <codeblock>VAR BYTE arr[10]
+VAR QWORD wide
+VAR STRING msg = "hello"
+
+COUNT(arr)       -- 10
+COUNT(wide)      -- 8
+COUNT(msg)       -- 5 (current length)
+COUNT(arr[0])    -- 1 (a byte)</codeblock>
+
+    <p>COUNT is computed at compile time whenever the operand is static, and
+    at run time for dynamic strings and open-array formals. The older
+    _length(expr) operator is accepted as a synonym.</p>
+  </body>
+</topic>

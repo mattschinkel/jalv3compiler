@@ -66,9 +66,9 @@
         <li>a yielding task writes its resume address back and releases its
         slot; either core may pick it up next, so a task can move between
         cores at a yield unless it is pinned;</li>
-        <li>slot 0 is the resume slot of the main program. A core with no
-        current task writes its own resume address there when it yields, so
-        main is dispatched like any other task.</li>
+        <li>slot 0 is the main program's resume slot: whichever core is
+        running main stores the resume address there when it yields, so main
+        is dispatched like any other task.</li>
       </ul>
 
       <p>There is no preemption. A task that never yields occupies its core
@@ -141,10 +141,11 @@ end if</codeblock>
         <li>Each core has its own stack. Task procedure bodies are entered by
         jump, and task local variables live at fixed DRAM addresses, so a
         task carries no stack frame of its own across a yield.</li>
-        <li><codeph>_task_yield</codeph> is only valid inside a task body
-        (using it in a procedure is a compile error): a yield inside a
-        nested call would leave a caller's frame behind while the task
-        moves to another core's stack.</li>
+        <li><codeph>_task_yield</codeph> may be used in a task body or in
+        the main program, but not inside a procedure or function (compile
+        error: <codeph>_task_yield can only be used in a TASK</codeph>): a
+        yield inside a nested call would leave a caller's frame behind while
+        the task moves to another core's stack.</li>
         <li>Task locals are allocated statically as on the other 32-bit
         targets; a task can declare variables.</li>
       </ul>

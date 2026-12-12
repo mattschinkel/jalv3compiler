@@ -110,6 +110,17 @@
           VAR BYTE high_byte at base_data+1
           VAR WORD upper_word at base_data+2</codeblock>
 
+    <lq>When the master is a pointer variable, the overlay covers the
+    pointer's POINTEE, not the pointer slot: reads and writes through the new
+    variable go through the pointer's value. An unbound pointer is refused at
+    run time instead of writing address zero.</lq>
+
+    <codeblock>          VAR BYTE value = 1
+          VAR POINTER p AS VAR BYTE
+          p IS value
+          VAR BYTE v AT p          -- v aliases value, not the slot p
+          v = 5                    -- value = 5</codeblock>
+
     <p>AT '{' <i>cexpr</i>1[',' <i>cexpr</i>2...] '}'</p>
 
     <lq>Places the new variable at multiple locations. On the PIC, many of the

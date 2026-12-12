@@ -1,0 +1,71 @@
+-- ------------------------------------------------------
+-- Title: 16F887 gpsim witness: small-heap string + banked array, one byref formal
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    One `byref in arr[]` formal receives a dynamic string whose heap fits
+--    ONE bank (64 bytes) AND a 120-byte user array placed across bank runs.
+--    The small-heap branch used to pass the payload as a bare POINTER
+--    (`_string_argptrN`), which carries no layout: the shared callee body then
+--    took the linear pointer-read helper for BOTH actuals, so `arr[119]` read
+--    the wrong byte (0 instead of 2).  A formal that can also receive an
+--    array now takes the payload VIEW (heap array + staged base into the
+--    formal's runtime map), and the classic walk addresses the array's bank
+--    runs.
+--
+--    `get` reads arr[0] (const) and arr[i] (runtime) for the string first
+--    (copied to _ck_a0/_ck_a1) and then for the banked array (_ck_s0/_ck_s1);
+--    `put` stores through the same formal and the bytes are read back
+--    directly (_ck_w0 = s[1], _ck_w1 = big[119]).
+--
+-- @gpsim_validate begin
+-- steps: 80000
+-- frequency_hz: auto
+-- expect byte v__check_step 2
+-- expect byte v__ck_a0 0x68
+-- expect byte v__ck_a1 0x6f
+-- expect byte v__ck_s0 0x01
+-- expect byte v__ck_s1 0x02
+-- expect byte v__ck_w0 0x45
+-- expect byte v__ck_w1 0x09
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f887_device
+include regression
+pragma target string_heap_size 64
+
+var volatile byte _ck_a0 = 0
+var volatile byte _ck_a1 = 0
+var volatile byte _ck_s0 = 0
+var volatile byte _ck_s1 = 0
+var volatile byte _ck_w0 = 0
+var volatile byte _ck_w1 = 0
+
+procedure get(byref in arr[], byte in i) is
+   _ck_s0 = arr[0]
+   _ck_s1 = arr[i]
+end procedure
+
+procedure put(byref in out arr[], byte in i, byte in c) is
+   arr[i] = c
+end procedure
+
+var string s
+var byte big[120]
+
+s = "hello"
+big[0] = 1
+big[119] = 2
+get(s, 4)
+_ck_a0 = _ck_s0
+_ck_a1 = _ck_s1
+regression_checkpoint()
+get(big, 119)
+regression_checkpoint()
+put(s, 1, 0x45)
+put(big, 119, 9)
+_ck_w0 = s[1]
+_ck_w1 = big[119]

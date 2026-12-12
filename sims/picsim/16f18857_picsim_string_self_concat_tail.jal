@@ -1,0 +1,64 @@
+-- ------------------------------------------------------
+-- Title: 16F18857 picsim witness — the destination as the tail of a dynamic concat
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    `d = "A" & "B" & d` with `d = "00"` must read the OLD value of `d`
+--    before the store, so the result is "AB00" (COUNT 4).  This pins the
+--    self-reference semantics for a dynamic destination; the fixed
+--    destination counterpart is pinned separately (D6) because its in-place
+--    copy needs staging.  Verified correct at `_string_heap_size` 20..64
+--    before the promotion work.  See
+--    docs/designs/string_promotion_20261210.md.
+--
+-- @picsim_validate begin
+--
+-- steps: 6000000
+-- expect byte v_n 4
+-- expect byte v_b0 65
+-- expect byte v_b1 66
+-- expect byte v_b2 48
+-- expect byte v_b3 48
+-- expect byte v__check_step 1
+--
+-- @picsim_validate end
+--
+-- ------------------------------------------------------
+
+include regression_16f18857_device
+
+alias led is pin_A0
+pin_A0_direction = OUTPUT
+
+include regression
+
+pragma target string_heap_size 80
+include strings_dynamic
+
+var string d = "00"
+var volatile byte n = 0
+var volatile byte b0 = 0
+var volatile byte b1 = 0
+var volatile byte b2 = 0
+var volatile byte b3 = 0
+
+procedure _run() is
+   regression_begin_run()
+   d = "A" & "B" & d
+   n = COUNT(d)
+   b0 = d[0]
+   b1 = d[1]
+   b2 = d[2]
+   b3 = d[3]
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+led = low
+
+forever loop
+end loop

@@ -1,0 +1,10 @@
+-- negative: a byref predicate argument is a value name, not a call
+include 16f877
+
+function value() return byte is
+   return 1
+end function
+
+var byte r
+
+r = _is_byte(value())

@@ -36,5 +36,35 @@
           END PROCEDURE</codeblock>
 
     <codeblock>          pin = 5</codeblock>
+
+    <section>
+      <title>Indexed pseudo-variables</title>
+
+      <p>A pseudo-variable may also take an index, which makes it behave like
+      an array. The 'GET then takes the index as its first parameter, and the
+      'PUT takes the index followed by the value:</p>
+
+      <codeblock>FUNCTION pv'GET(BYTE IN index) RETURN BYTE IS
+   RETURN shadow[index]
+END FUNCTION
+
+PROCEDURE pv'PUT(BYTE IN index, BYTE IN value) IS
+   shadow[index] = value
+END PROCEDURE</codeblock>
+
+      <p>Reads and writes then use one subscript. The index may be a constant
+      or a runtime value:</p>
+
+      <codeblock>VAR BYTE x
+x = pv[2]          -- calls pv'GET(2)
+pv[k] = 9          -- calls pv'PUT(k, 9)</codeblock>
+
+      <p>The element type is the 'GET return type, and the 'PUT value
+      parameter must match it; it is not limited to BYTE. A 'GET alone, a
+      'PUT alone, or both may be defined, exactly as for the scalar form. A
+      pointer may be bound to an indexed pseudo-variable, and p[i] through
+      that pointer uses the indexed accessor; see
+      <xref href="pointers.dita"/>.</p>
+    </section>
   </body>
 </topic>

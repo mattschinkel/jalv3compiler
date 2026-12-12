@@ -1,0 +1,98 @@
+-- ------------------------------------------------------
+-- Title: 16F18857 picsim witness — fixed concat operand order and self reference
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    Three fixed-destination concatenations of equal capacity (8):
+--      dst1 = g & "x"            -> "00x"
+--      dst2 = "x" & g            -> "x00"
+--      dst3 = "A" & "B" & dst3   -> "AB00"  (the destination in the tail)
+--    All must leave `_string_error` 0.  Before the fix a const item before
+--    a fixed item made the concat total exceed the capacity (error 2, the
+--    destination untouched), and the self tail stayed wrong even with the
+--    length rule because the source bytes are read after the front of the
+--    destination has been overwritten.  See
+--    docs/designs/string_promotion_20261210.md (D6).
+--
+-- @picsim_validate begin
+--
+-- steps: 6000000
+-- expect byte v_p1_0 48
+-- expect byte v_p1_1 48
+-- expect byte v_p1_2 120
+-- expect byte v_e1 0
+-- expect byte v_p2_0 120
+-- expect byte v_p2_1 48
+-- expect byte v_p2_2 48
+-- expect byte v_e2 0
+-- expect byte v_p3_0 65
+-- expect byte v_p3_1 66
+-- expect byte v_p3_2 48
+-- expect byte v_p3_3 48
+-- expect byte v_e3 0
+-- expect byte v__check_step 3
+--
+-- @picsim_validate end
+--
+-- ------------------------------------------------------
+
+include regression_16f18857_device
+
+alias led is pin_A0
+pin_A0_direction = OUTPUT
+
+include regression
+
+var string[8] gsrc = "00"
+var string[8] dst1
+var string[8] dst2
+var string[8] dst3 = "00"
+var volatile byte p1_0 = 0
+var volatile byte p1_1 = 0
+var volatile byte p1_2 = 0
+var volatile byte p2_0 = 0
+var volatile byte p2_1 = 0
+var volatile byte p2_2 = 0
+var volatile byte p3_0 = 0
+var volatile byte p3_1 = 0
+var volatile byte p3_2 = 0
+var volatile byte p3_3 = 0
+var volatile byte e1 = 255
+var volatile byte e2 = 255
+var volatile byte e3 = 255
+
+procedure _run() is
+   regression_begin_run()
+   dst1 = gsrc & "x"
+   e1 = _string_error
+   p1_0 = dst1[0]
+   p1_1 = dst1[1]
+   p1_2 = dst1[2]
+   regression_checkpoint()
+
+   dst2 = "x" & gsrc
+   e2 = _string_error
+   p2_0 = dst2[0]
+   p2_1 = dst2[1]
+   p2_2 = dst2[2]
+   regression_checkpoint()
+
+   dst3 = "A" & "B" & dst3
+   e3 = _string_error
+   p3_0 = dst3[0]
+   p3_1 = dst3[1]
+   p3_2 = dst3[2]
+   p3_3 = dst3[3]
+   regression_checkpoint()
+
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+led = low
+
+forever loop
+end loop

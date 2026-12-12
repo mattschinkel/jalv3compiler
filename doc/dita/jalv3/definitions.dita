@@ -38,9 +38,18 @@
     <p><i>identifier</i></p>
 
     <lq>Identifies a variable, constant procedure, function, label, etc. Must
-    begin with a letter or '_' followed by any number of of letters (a-z),
-    digits (0-9), or '_'. Note that identifiers beginning with '_' are
-    reserved for the compiler.</lq>
+    begin with a letter or '_' followed by any number of letters (a-z), digits
+    (0-9), or '_'. Most underscore names are ordinary identifiers: the device
+    files declare many of them. Only a small set is reserved -- the operator
+    words <codeph>count</codeph>, <codeph>defined</codeph>,
+    <codeph>whereis</codeph> and <codeph>_length</codeph>; a handful of
+    compiler scratch names such as <codeph>_pic_temp</codeph>,
+    <codeph>_string_heap</codeph> and <codeph>_task_list</codeph>, plus the
+    prefixes it generates names under (<codeph>_strp_</codeph>,
+    <codeph>_byrefarg</codeph>, <codeph>_string_fixarg</codeph>,
+    <codeph>_pic_bss_</codeph>); and <codeph>_string_heap_size</codeph>, which
+    is set with <codeph>pragma target string_heap_size</codeph>. Everything
+    else, other underscore names included, is an ordinary identifier.</lq>
 
     <p><i>program</i></p>
 

@@ -1845,13 +1845,17 @@ static void jal_expr_skip_to_close(pfile_t *pf)
   }
 }
 
-/* Hidden byref type tag predicates.  The tag is a bitmask (see
- * libcore/byref_tag.h); each predicate is `(tag & mask) == value', so the
- * single-type fold can replace the tag with its constant and the back end
- * folds the AND/EQ chain.  `_is_byte()' etc. ignore the SIGNED bit, keeping
- * the old size-based behaviour for sbyte/sword/sdword; the `_is_s*()'
- * predicates test it.  The array predicates test the matching element code;
- * `_is_array()'/`_is_string()' are the kind-only tests.  A pointer actual
+/* Hidden byref type tag predicates.  Each predicate takes one value:
+ * `_is_byte(a)'.  When the value is a byref formal of the enclosing routine
+ * its type is the caller's view, so the hidden runtime tag is tested; any
+ * other value whose type is known at compile time folds to a constant (see
+ * jal_value_type_tag).  The tag is a bitmask (see libcore/byref_tag.h); the
+ * runtime form is `(tag & mask) == value', so the single-type fold can
+ * replace the tag with its constant and the back end folds the AND/EQ
+ * chain.  `_is_byte(a)' etc. ignore the SIGNED bit, keeping the old
+ * size-based behaviour for sbyte/sword/sdword; the `_is_s*()' predicates
+ * test it.  The array predicates test the matching element code;
+ * `_is_array(a)'/`_is_string(a)' are the kind-only tests.  A pointer actual
  * carries its pointee code, so it is tested by the pointee predicates. */
 typedef struct jal_byref_is_ {
   const char *name;
@@ -1902,120 +1906,220 @@ static const jal_byref_is_t jal_byref_is[] = {
       BYREF_TAG_SIGNED | BYREF_TAG_ARRAY | BYREF_TAG_OWORD }
 };
 
-/* A `pragma byref_clone on' body re-flavors its byref formal as a dynamic
- * string handle, so it has no hidden tag member.  Its one formal is a
- * string; `_is_string()' is then statically true and every other predicate
- * false. */
-static boolean_t jal_proc_has_dynamic_string_formal(pfile_proc_t *proc)
+/* A `pragma byref_clone on' body re-flavors a byref formal as a dynamic
+ * string handle, so the clone has no hidden tag member for it.  When the
+ * argument names that formal, `_is_string(arg)' is statically true and
+ * every other predicate false. */
+static boolean_t jal_proc_formal_is_dynamic_string(pfile_proc_t *proc,
+    const char *name)
 {
   variable_def_member_t mbr;
 
-  if (!proc || (PFILE_PROC_NONE == proc)) {
+  if (!proc || (PFILE_PROC_NONE == proc) || !name) {
     return BOOLEAN_FALSE;
   }
   for (mbr = variable_def_member_get(pfile_proc_def_get(proc));
        mbr; mbr = variable_def_member_link_get(mbr)) {
     variable_def_t mdef;
+    const char    *tag;
     flag_t         flags;
 
+    tag  = variable_def_member_tag_get(mbr);
     mdef = variable_def_member_def_get(mbr);
-    if (!mdef) {
+    if (!tag || !mdef || strcmp(tag, name)) {
       continue;
     }
     flags = variable_def_flags_get_all(mdef);
-    if ((flags & VARIABLE_DEF_FLAG_STRING)
-        && (flags & VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
-      return BOOLEAN_TRUE;
-    }
+    return ((flags & VARIABLE_DEF_FLAG_STRING)
+        && (flags & VARIABLE_DEF_FLAG_STRING_DYNAMIC))
+      ? BOOLEAN_TRUE : BOOLEAN_FALSE;
   }
   return BOOLEAN_FALSE;
 }
 
-static value_t value_get_byref_is(pfile_t *pf, unsigned mask,
+/* member index of the hidden `_<name>_tag' parameter that marks the named
+ * argument as a byref formal of the routine; FALSE when it is not one. */
+static boolean_t jal_proc_byref_tag_index(pfile_proc_t *proc,
+    const char *name, size_t *idx)
+{
+  variable_def_member_t mbr;
+  char                 *want;
+  size_t                ii;
+
+  if (!proc || (PFILE_PROC_NONE == proc) || !name || !idx) {
+    return BOOLEAN_FALSE;
+  }
+  want = MALLOC(strlen(name) + 6);
+  if (!want) {
+    return BOOLEAN_FALSE;
+  }
+  strcpy(want, "_");
+  strcat(want, name);
+  strcat(want, "_tag");
+  for (ii = 0, mbr = variable_def_member_get(pfile_proc_def_get(proc));
+       mbr;
+       ii++, mbr = variable_def_member_link_get(mbr)) {
+    const char *tag;
+
+    tag = variable_def_member_tag_get(mbr);
+    if (tag && !strcmp(tag, want)) {
+      *idx = ii;
+      FREE(want);
+      return BOOLEAN_TRUE;
+    }
+  }
+  FREE(want);
+  return BOOLEAN_FALSE;
+}
+
+/* the boolean constant a statically folded or refused predicate yields */
+static value_t jal_byref_is_const(pfile_t *pf, boolean_t truth)
+{
+  variable_def_t bdef;
+
+  bdef = variable_def_alloc(0, VARIABLE_DEF_TYPE_BOOLEAN,
+      VARIABLE_DEF_FLAG_NONE, 1);
+  return pfile_constant_get(pf, truth ? 1 : 0, bdef);
+}
+
+/* the constant a statically known type yields for one predicate */
+static value_t jal_byref_is_eval(pfile_t *pf, int tag, unsigned mask,
     unsigned value)
 {
-  pfile_proc_t         *proc;
-  variable_def_member_t mbr;
-  size_t                ii;
-  size_t                hit_ii = 0;
-  size_t                ct = 0;
-  value_t               pv;
-  value_t               tval;
-  value_t               maskval;
-  value_t               cval;
-  value_t               andval;
-  value_t               dst;
+  boolean_t truth;
 
-  proc = pfile_proc_active_get(pf);
-  if (proc && (PFILE_PROC_NONE != proc)) {
-    for (ii = 0, mbr = variable_def_member_get(pfile_proc_def_get(proc));
-         mbr; ii++, mbr = variable_def_member_link_get(mbr)) {
-      const char *tag;
-
-      tag = variable_def_member_tag_get(mbr);
-      if (tag && ('_' == tag[0]) && (strlen(tag) > 4)
-          && !strcmp(tag + strlen(tag) - 4, "_tag")) {
-        if (!ct) {
-          hit_ii = ii;
-        }
-        ct++;
-      }
-    }
+  truth = BOOLEAN_FALSE;
+  if (JAL_VALUE_TAG_ARRAY_OTHER == tag) {
+    /* an array whose element type has no code: only `_is_array' is true */
+    truth = ((BYREF_TAG_ARRAY == mask) && (BYREF_TAG_ARRAY == value))
+      ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+  } else if ((tag >= 0) && ((((unsigned) tag) & mask) == value)) {
+    truth = BOOLEAN_TRUE;
   }
+  return jal_byref_is_const(pf, truth);
+}
+
+static value_t value_get_byref_is(pfile_t *pf, const char *name,
+    unsigned mask, unsigned value)
+{
+  pfile_proc_t *proc;
+  char         *formal;
+  const char   *tok;
+  size_t        tag_ix;
+  value_t       pv;
+  value_t       val;
+  value_t       tval;
+  value_t       maskval;
+  value_t       cval;
+  value_t       andval;
+  value_t       dst;
+  int           tag;
+
   pf_token_get(pf, PF_TOKEN_NEXT);              /* the predicate name */
-  if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, "(")) {
-    pf_token_get(pf, PF_TOKEN_NEXT);
+  if (!pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, "(")) {
+    return jal_byref_is_const(pf, BOOLEAN_FALSE);
   }
+  pf_token_get(pf, PF_TOKEN_NEXT);              /* step past '(' */
   if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, ")")) {
-    pf_token_get(pf, PF_TOKEN_NEXT);
-  } else {
-    pfile_log(pf, PFILE_LOG_ERR, "')' expected");
-  }
-  if (1 != ct) {
-    variable_def_t bdef;
-
-    if ((0 == ct) && jal_proc_has_dynamic_string_formal(proc)) {
-      /* a string- clone body: the formal is a string, so only
-       * `_is_string()' is true */
-      bdef = variable_def_alloc(0, VARIABLE_DEF_TYPE_BOOLEAN,
-          VARIABLE_DEF_FLAG_NONE, 1);
-      return pfile_constant_get(pf,
-          (BYREF_TAG_STRING == value) ? 1 : 0, bdef);
-    }
     pfile_log(pf, PFILE_LOG_ERR,
-      "`_is_*()` needs exactly one byref formal in this procedure (found %lu)",
-      (ulong) ct);
-    bdef = variable_def_alloc(0, VARIABLE_DEF_TYPE_BOOLEAN,
-        VARIABLE_DEF_FLAG_NONE, 1);
-    return pfile_constant_get(pf, 0, bdef);
+      "`%s()` requires a value as its argument", name);
+    jal_expr_skip_to_close(pf);
+    return jal_byref_is_const(pf, BOOLEAN_FALSE);
   }
-  pv = (hit_ii < pfile_proc_param_ct_get(proc))
-    ? pfile_proc_param_get(proc, hit_ii)
-    : VALUE_NONE;
-  if (!pv) {
-    variable_def_t bdef;
-
-    pfile_log(pf, PFILE_LOG_ERR, "byref type tag is not available");
-    bdef = variable_def_alloc(0, VARIABLE_DEF_TYPE_BOOLEAN,
-        VARIABLE_DEF_FLAG_NONE, 1);
-    return pfile_constant_get(pf, 0, bdef);
-  }
-  tval    = value_clone(pv);
-  maskval = pfile_constant_get(pf, mask, VARIABLE_DEF_NONE);
-  cval    = pfile_constant_get(pf, value, VARIABLE_DEF_NONE);
-  andval  = VALUE_NONE;
-  dst     = VALUE_NONE;
-  if (tval && maskval && cval) {
-    pfile_cmd_op_add(pf, OPERATOR_ANDB, &andval, tval, maskval);
-    if (andval) {
-      pfile_cmd_op_add(pf, OPERATOR_EQ, &dst, andval, cval);
+  proc = pfile_proc_active_get(pf);
+  if (jal_token_is_identifier(pf)) {
+    tok = pf_token_get(pf, PF_TOKEN_CURRENT);
+    formal = MALLOC(strlen(tok) + 1);
+    if (!formal) {
+      pfile_log_syserr(pf, ENOMEM);
+      jal_expr_skip_to_close(pf);
+      return jal_byref_is_const(pf, BOOLEAN_FALSE);
     }
+    strcpy(formal, tok);
+    pf_token_get(pf, PF_TOKEN_NEXT);            /* step past the name */
+    if (jal_proc_byref_tag_index(proc, formal, &tag_ix)) {
+      /* a byref formal: its type is the caller's view, so test the hidden
+       * tag (single-type call sites fold it in the back end) */
+      FREE(formal);
+      if (!pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, ")")) {
+        jal_expr_skip_to_close(pf);
+        return jal_byref_is_const(pf, BOOLEAN_FALSE);
+      }
+      pf_token_get(pf, PF_TOKEN_NEXT);          /* step past ')' */
+      pv = (tag_ix < pfile_proc_param_ct_get(proc))
+        ? pfile_proc_param_get(proc, tag_ix)
+        : VALUE_NONE;
+      if (!pv) {
+        pfile_log(pf, PFILE_LOG_ERR, "byref type tag is not available");
+        return jal_byref_is_const(pf, BOOLEAN_FALSE);
+      }
+      tval    = value_clone(pv);
+      maskval = pfile_constant_get(pf, mask, VARIABLE_DEF_NONE);
+      cval    = pfile_constant_get(pf, value, VARIABLE_DEF_NONE);
+      andval  = VALUE_NONE;
+      dst     = VALUE_NONE;
+      if (tval && maskval && cval) {
+        pfile_cmd_op_add(pf, OPERATOR_ANDB, &andval, tval, maskval);
+        if (andval) {
+          pfile_cmd_op_add(pf, OPERATOR_EQ, &dst, andval, cval);
+        }
+      }
+      value_release(tval);
+      value_release(maskval);
+      value_release(cval);
+      value_release(andval);
+      return dst;
+    }
+    if (jal_proc_formal_is_dynamic_string(proc, formal)) {
+      boolean_t truth;
+
+      truth = (BYREF_TAG_STRING == value) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+      FREE(formal);
+      if (!pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, ")")) {
+        jal_expr_skip_to_close(pf);
+        return jal_byref_is_const(pf, BOOLEAN_FALSE);
+      }
+      pf_token_get(pf, PF_TOKEN_NEXT);          /* step past ')' */
+      return jal_byref_is_const(pf, truth);
+    }
+    if (!pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, ")")) {
+      pfile_log(pf, PFILE_LOG_ERR,
+        "`%s()` takes a value name, not a call or subscript", name);
+      FREE(formal);
+      jal_expr_skip_to_close(pf);
+      return jal_byref_is_const(pf, BOOLEAN_FALSE);
+    }
+    /* any other value with a type known at compile time folds to a
+     * constant; a name that is not a value reports the lookup miss */
+    val = pfile_value_find(pf, PFILE_LOG_ERR, formal);
+    FREE(formal);
+    if (!val) {
+      jal_expr_skip_to_close(pf);
+      return jal_byref_is_const(pf, BOOLEAN_FALSE);
+    }
+    pf_token_get(pf, PF_TOKEN_NEXT);            /* step past ')' */
+    tag = jal_value_type_tag(val);
+    value_release(val);
+    return jal_byref_is_eval(pf, tag, mask, value);
   }
-  value_release(tval);
-  value_release(maskval);
-  value_release(cval);
-  value_release(andval);
-  return dst;
+  /* a literal constant has a known type too */
+  val = jal_token_to_constant(pf, PFILE_LOG_NONE);
+  if (!val) {
+    pfile_log(pf, PFILE_LOG_ERR,
+      "value expected in `%s(...)`", name);
+    jal_expr_skip_to_close(pf);
+    return jal_byref_is_const(pf, BOOLEAN_FALSE);
+  }
+  pf_token_get(pf, PF_TOKEN_NEXT);              /* step past the literal */
+  if (!pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, ")")) {
+    value_release(val);
+    jal_expr_skip_to_close(pf);
+    return jal_byref_is_const(pf, BOOLEAN_FALSE);
+  }
+  pf_token_get(pf, PF_TOKEN_NEXT);              /* step past ')' */
+  tag = jal_value_type_tag(val);
+  value_release(val);
+  return jal_byref_is_eval(pf, tag, mask, value);
 }
 
 static value_t value_get_byref_is_named(pfile_t *pf)
@@ -2025,8 +2129,8 @@ static value_t value_get_byref_is_named(pfile_t *pf)
   for (ii = 0; ii < COUNT(jal_byref_is); ii++) {
     if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE,
           jal_byref_is[ii].name)) {
-      return value_get_byref_is(pf, jal_byref_is[ii].mask,
-          jal_byref_is[ii].value);
+      return value_get_byref_is(pf, jal_byref_is[ii].name,
+          jal_byref_is[ii].mask, jal_byref_is[ii].value);
     }
   }
   return VALUE_NONE;
@@ -2299,8 +2403,13 @@ value_t jal_parse_expr(pfile_t *pf)
         value_t right;
 
         right = jal_string_relation_operand_parse(pf);
+        /* The left operand is a string, so a `&` after the right operand
+         * belongs to the comparison's right-hand side: `s == 5 & "a"`
+         * compares against "5a".  A string compared with a number is an
+         * error anyway, so the numeric `(s == 5) & ...` reading cannot be
+         * what was meant here (unlike the numeric `(c1 == 1) & (c2 == 2)`
+         * idiom, which never enters this string path). */
         if (right
-            && (jal_string_is_source(right) || jal_string_is_dynamic(right))
             && pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "&")) {
           right = jal_string_concat_chain_emit(pf, right);
         }

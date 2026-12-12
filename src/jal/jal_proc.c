@@ -2456,6 +2456,121 @@ static unsigned jal_byref_signed_bit(variable_def_t def)
     ? BYREF_TAG_SIGNED : 0;
 }
 
+/* Tag for a value whose type is fully static: the same encoding a byref
+ * call site records, but -1 for a value a byref view cannot carry (record,
+ * union, procedure, bit, ...). */
+static int jal_static_scalar_tag(variable_def_t def)
+{
+  variable_def_type_t type;
+
+  if (!def) {
+    return -1;
+  }
+  if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_BIT)) {
+    return -1;
+  }
+  type = variable_def_type_get(def);
+  if (VARIABLE_DEF_TYPE_FLOAT == type) {
+    return (int) BYREF_TAG_FLOAT;
+  }
+  if (!variable_def_type_is_number(type)) {
+    return -1;
+  }
+  return (int) (jal_byref_type_code(def) | jal_byref_signed_bit(def));
+}
+
+/* a constant with no declared type: describe it by the smallest type that
+ * holds it (the rule the parser applies to a folded negative value) */
+static int jal_const_type_tag(value_t val)
+{
+  variable_const_t    n;
+  variable_def_type_t type;
+  variable_sz_t       sz;
+  flag_t              flags;
+
+  if (value_is_float(val)) {
+    return (int) BYREF_TAG_FLOAT;
+  }
+  n     = value_const_get(val);
+  sz    = 1;
+  type  = VARIABLE_DEF_TYPE_INTEGER;
+  flags = VARIABLE_DEF_FLAG_NONE;
+  variable_calc_sz_min(n, &sz, &type, &flags);
+  switch (sz) {
+    case 1:  return (int) BYREF_TAG_BYTE;
+    case 2:  return (int) BYREF_TAG_WORD;
+    case 4:  return (int) BYREF_TAG_DWORD;
+    case 8:  return (int) BYREF_TAG_QWORD;
+    case 16: return (int) BYREF_TAG_OWORD;
+    default: return -1;
+  }
+}
+
+/* the static type tag of VAL, or -1 when its type has no byref encoding.
+ * The `_is_*` predicates fold a value of known type to a constant through
+ * this.  A pointer is described by its pointee and an open-array formal by
+ * its element plus ARRAY -- the same view a byref call site would record. */
+int jal_value_type_tag(value_t val)
+{
+  variable_t            av;
+  variable_def_t        def;
+  variable_def_t        sdef;
+  variable_def_member_t mbr;
+  int                   code;
+
+  if (!val || value_is_function(val) || value_is_label(val)) {
+    return -1;
+  }
+  if (value_dflag_test(val, VARIABLE_DEF_FLAG_STRING)
+      || value_dflag_test(val, VARIABLE_DEF_FLAG_STRING_DYNAMIC)
+      || jal_string_pointer_is(val)) {
+    return (int) BYREF_TAG_STRING;
+  }
+  av   = value_variable_get(val);
+  sdef = av ? variable_def_get(av) : VARIABLE_DEF_NONE;
+  if (sdef && variable_is_pointer(av)) {
+    mbr  = variable_def_member_get(sdef);
+    def  = mbr ? jal_byref_scalar_def(variable_def_member_def_get(mbr))
+               : VARIABLE_DEF_NONE;
+    code = jal_static_scalar_tag(def);
+    if (code < 0) {
+      return -1;
+    }
+    return variable_def_flag_test(sdef, VARIABLE_DEF_FLAG_OPENARRAY)
+      ? (int) (BYREF_TAG_ARRAY | (unsigned) code)
+      : code;
+  }
+  if (sdef && variable_is_array(av)) {
+    mbr  = variable_def_member_get(sdef);
+    def  = mbr ? jal_byref_scalar_def(variable_def_member_def_get(mbr))
+               : VARIABLE_DEF_NONE;
+    code = jal_static_scalar_tag(def);
+    if (code < 0) {
+      /* an array of a type with no element code (bit, record, pointer):
+       * still an array, but no element predicate can be true */
+      return JAL_VALUE_TAG_ARRAY_OTHER;
+    }
+    return (int) (BYREF_TAG_ARRAY | (unsigned) code);
+  }
+  def = value_def_get(val);
+  if (def && (VARIABLE_DEF_TYPE_NONE == variable_def_type_get(def))) {
+    def = VARIABLE_DEF_NONE;
+  }
+  if (!def && value_is_const(val)) {
+    return jal_const_type_tag(val);
+  }
+  if (def && value_is_const(val)
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_UNIVERSAL)) {
+    /* a bare numeric literal: its 16-byte universal def is the constant
+     * carrier, not the value's type */
+    return jal_const_type_tag(val);
+  }
+  if (!def) {
+    def = sdef;
+  }
+  return jal_static_scalar_tag(def);
+}
+
 /* Hidden byref type tag: size/type code + STRING/ARRAY/SIGNED.
  * Computed from the ACTUAL's type before the call-site view rewrites the
  * value.  An array carries its element code + ARRAY; a pointer carries its
@@ -3334,19 +3449,35 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
         value_t len  = VALUE_NONE;
         value_t pptr;
 
-        if (heap_sz <= 64U) {
+        if (heap_sz <= 64U
+            && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_BYREF)
+            && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_OPENARRAY)) {
           /* SMALL heap: the payload POINTER binds the heap array to a
            * pointer, and the pointer-target rule can only promise a
            * contiguous run -- but every target can place <= 64 bytes in
-           * one piece, so the cheap pointer path stays */
+           * one piece, so the cheap pointer path stays.
+           *
+           * CLASSIC 14-BIT ARRAY FORMAL (pointer width 2; 12-bit has no
+           * strings) is the exception: the same callee body may also serve a
+           * banked array actual, and a bare pointer carries no layout, so the
+           * body addressed the array linearly and read the wrong byte (the
+           * 2026-12-10 mixed small-heap defect).  It takes the payload VIEW
+           * so the formal walks its chunks.
+           *
+           * 14H/PIC18 keep the pointer path here: their runtime-map walk is
+           * reliable for the view shapes they already used, but a small-heap
+           * byref view mixed with a banked array hits a separate, still-open
+           * layout-sensitive defect in that walk (see TODOS.md); the view is
+           * not extended to them until that is fixed. */
           pptr = jal_string_arg_payload_ptr(pf, val, &len);
         } else {
-          /* LARGER heap (2026-11-05, docs/fixes/2026/fix_string_arg_view.md): the
-           * payload VIEW -- the heap array + a staged base offset into the
-           * formal's runtime chunk map on FSR0 cores, the payload pointer
-           * on flat 32-bit targets, VALUE_NONE (refused for a byref formal)
-           * on a classic 14-bit core.  This retires the old "keep the snapshot
-           * above 64 bytes" cap: holed heaps now read in place too. */
+          /* LARGER heap (2026-11-05, docs/fixes/2026/fix_string_arg_view.md), or a
+           * classic array formal of any size: the payload VIEW -- the heap array +
+           * a staged base offset into the formal's runtime chunk map on FSR0
+           * cores, the payload pointer on flat 32-bit targets, the baked heap
+           * map + per-formal base cell on a classic 14-bit core.  This
+           * retires the old "keep the snapshot above 64 bytes" cap: holed
+           * heaps now read in place too. */
           pptr = jal_string_arg_payload_view(pf, val, &len);
         }
 

@@ -26,7 +26,6 @@
 
 include 16f887
 pragma target WDT CONTROL
-pragma target fat_pointers on
 
 var volatile byte big[200]
 var volatile byte i

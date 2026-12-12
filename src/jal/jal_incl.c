@@ -708,56 +708,23 @@ static void jal_parse_pragma_pic32_mclr(pfile_t *pf)
   jal_parse_pragma_flag(pf, "target_mclr", "MCLR", 1, 0);
 }
 
-/* `pragma target fat_pointers on|3byte|2byte` -- the 14H pointer-width
- * choice (on is a no-op: the fat engine is the only representation since the
- * 2026-11-24 retirement).  `off` is a compile error: the classic
- * representation no longer exists.  The backend reads the value as
- * `target_fat_pointers`. */
+/* `pragma target fat_pointers` was REMOVED 2026-12-09: the 14H pointer is
+ * always the 3-byte form, so there is no width to choose.  The tag stays in
+ * the dispatch so a program that still carries the pragma gets one error
+ * naming the change instead of a generic "unknown pragma". */
 static void jal_parse_pragma_target_fat_pointers(pfile_t *pf)
 {
-  long want;
-
-  want = -1;
-  if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "on")) {
-    want = 1;
-  } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "3byte")) {
-    /* F4: the 14H 3-byte pointer form (127 ids) -- the default */
-    want = 2;
-  } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "2byte")) {
-    /* F4: keep the 2-byte 14H form (3 ids) for a RAM-tight program */
-    want = 3;
-  } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "off")) {
-    pfile_log(pf, PFILE_LOG_ERR,
-        "pragma target fat_pointers off: the classic pointer representation "
-        "was removed; the fat engine is always on (use `2byte` for the 14H "
-        "2-byte form)");
+  pfile_log(pf, PFILE_LOG_ERR,
+      "pragma target fat_pointers was removed: the 14H pointer is always "
+      "the 3-byte form; delete the pragma");
+  /* consume any former value so the removal is the only diagnostic */
+  if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "on")
+      || pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "3byte")
+      || pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "2byte")
+      || pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "off")
+      || pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "default")
+      || pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "auto")) {
     pf_token_get(pf, PF_TOKEN_NEXT);
-    return;
-  }
-  if (want < 0) {
-    pfile_log(pf, PFILE_LOG_ERR,
-        "pragma target fat_pointers expects on, 3byte or 2byte (got '%s'); "
-        "`off` was removed (the fat engine is always on)",
-        pf_token_ptr_get(pf));
-    return;
-  }
-  pf_token_get(pf, PF_TOKEN_NEXT);
-  {
-    value_t cexpr;
-
-    cexpr = pfile_constant_get(pf, (variable_const_t) want, VARIABLE_DEF_NONE);
-    if (cexpr) {
-      jal_variable_info_t inf;
-
-      jal_variable_info_init(&inf);
-      inf.name      = "target_fat_pointers";
-      inf.ct        = 0;
-      inf.def_flags = VARIABLE_DEF_FLAG_CONST;
-      variable_release(
-          jal_variable_alloc(pf, &inf, BOOLEAN_FALSE, 1, &cexpr,
-            PFILE_VARIABLE_ALLOC_GLOBAL));
-      value_release(cexpr);
-    }
   }
 }
 

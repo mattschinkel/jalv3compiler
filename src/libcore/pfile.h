@@ -126,6 +126,11 @@ typedef void     (*pf_include_fn_t)(pfile_t *pf);
 typedef const char *(*pf_token_get_fn_t)(pfile_t *pf, pf_token_get_t which);
 typedef variable_def_t (*pf_expr_result_def_get_t)(pfile_t *pf,
     operator_t op, value_t val1, value_t val2);
+/* `&` with a string operand: build the concatenation and return its value
+ * (owned by the caller), or VALUE_NONE when the operator stays numeric.
+ * The front end decides from the operand types, so the meaning never
+ * depends on which side the string is on. */
+typedef value_t (*pf_expr_concat_t)(pfile_t *pf, value_t val1, value_t val2);
 /* back-end callbacks */
 typedef void     (*pf_cmd_pre_generate_t)(pfile_t *pf, cmd_t *cmd_head);
 typedef void     (*pf_cmd_generate_t)(pfile_t *pf, const cmd_t cmd_head);
@@ -142,6 +147,7 @@ typedef struct {
   pf_token_get_fn_t        pf_token_get_fn;
   pf_include_fn_t          pf_include_fn;
   pf_expr_result_def_get_t pf_expr_result_def_get_fn;
+  pf_expr_concat_t         pf_expr_concat_fn;
   /* back-end functions */
   pf_cmd_pre_generate_t    pf_cmd_pre_generate;
   pf_cmd_generate_t        pf_cmd_generate;

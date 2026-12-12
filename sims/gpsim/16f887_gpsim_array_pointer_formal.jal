@@ -1,0 +1,60 @@
+-- ----------------------------------------------------------------------------
+-- Title: 16F887 gpsim witness: chunked array + pointer through one byref formal
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    One byref array formal serves a CHUNKED user array and a plain pointer,
+--    and INDEXES it in both calls (read and write).  The pointer actual sets
+--    PTR_LOOKUP on the shared formal, and the element store/load used to take
+--    the pointer-class LINEAR path, so the array call addressed the array's
+--    virtual base and crossed its bank runs (classic/14H: big[199] read 0 and
+--    the store did not land; the pointer call worked).  A formal with a
+--    runtime chunk map is now routed to the indirect/plan path, the array call
+--    walks its layout and the pointer call walks the map's LINEAR marker
+--    (count 0) through the formal's pointer.
+--
+-- @gpsim_validate begin
+-- expect byte v__check_step 1
+-- steps: 80000
+-- frequency_hz: auto
+-- expect byte v__r_arr 0x02
+-- expect byte v__r_ptr 0x33
+-- expect byte v__w_arr 0x09
+-- expect byte v__w_ptr 0x44
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte _out = 0
+var volatile byte _r_arr = 0
+var volatile byte _r_ptr = 0
+var volatile byte _w_arr = 0
+var volatile byte _w_ptr = 0
+
+procedure get(byref in arr[], byte in i) is
+   _out = arr[i]
+end procedure
+procedure put(byref in out arr[], byte in i, byte in c) is
+   arr[i] = c
+end procedure
+
+var byte big[200]
+var byte b3
+var pointer p as var byte
+
+big[0] = 1
+big[199] = 2
+b3 = 0x33
+p is b3
+get(big, 199)
+_r_arr = _out
+get(p, 0)
+_r_ptr = _out
+put(big, 199, 9)
+put(p, 0, 0x44)
+_w_arr = big[199]
+_w_ptr = b3
+regression_checkpoint()

@@ -1,0 +1,61 @@
+-- ----------------------------------------------------------------------------
+-- Title: 16F18857 picsim witness: byref of a BANKED (chunked) array
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv3
+--
+-- Description:
+--    The enhanced-midrange twin of sims/gpsim/16f887_gpsim_byref_banked_array.
+--    A 200-byte actual is small enough to take the byref `_byrefargN` VIEW
+--    (the view is a byte-array alias, so it is created only up to 255 bytes)
+--    but too large for one bank's GPR run, so it is placed in several
+--    segments -- and the formal must walk the actual's chunk map.
+--
+--    The defect this pins is the same single-layout hand-off as the classic
+--    witness: the view's map lives on its MASTER (the real array), the copy
+--    looked it up by the view, the propagation fixpoint never cleared
+--    `changed`, and the compiler spun at 100% CPU (16F18857: 100/200-byte
+--    byref actuals never finished; 300+ bytes skip the view and compiled).
+--
+--    With the map on the formal, offsets 0 and 199 walk to the right bank
+--    runs: `arr[0]`/`arr[199]` writes land in `big[0]`/`big[199]` (0x78/0x56)
+--    and the same offsets read back through byref return those bytes.
+--
+-- @picsim_validate begin
+--
+-- steps: 600000
+-- expect byte v__check_step 2
+-- expect byte v__ck_w0 0x78
+-- expect byte v__ck_w1 0x56
+-- expect byte v__ck_lo 0x78
+-- expect byte v__ck_hi 0x56
+--
+-- @picsim_validate end
+--
+-- ----------------------------------------------------------------------------
+
+include regression_16f18857_device
+include regression
+
+var volatile byte _ck_lo = 0
+var volatile byte _ck_hi = 0
+var volatile byte _ck_w0 = 0
+var volatile byte _ck_w1 = 0
+
+procedure peek(byref in arr[]) is
+   _ck_lo = arr[0]
+   _ck_hi = arr[199]
+end procedure
+
+procedure bump(byref in out arr[]) is
+   arr[0] = 0x78
+   arr[199] = 0x56
+end procedure
+
+var byte big[200]
+
+bump(big)
+_ck_w0 = big[0]
+_ck_w1 = big[199]
+regression_checkpoint()
+peek(big)
+regression_checkpoint()

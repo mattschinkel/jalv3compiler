@@ -10,8 +10,8 @@
 --    byte (UPPER|ROM) in W, so PCLATH became 0x80 and the call jumped to the
 --    wrong code page -- the string-heap allocator, where it livelocked.
 --    This witness runs the full path (heap assign + print_string + a
---    user device) with `pragma target fat_pointers 3byte` pinned in the
---    source, so both the gate-off and gate-on suites exercise it.
+--    user device); the 3-byte form is unconditional, so both the gate-off
+--    and gate-on suites exercise it.
 --
 -- @picsim_validate begin
 -- steps: 3000000
@@ -26,7 +26,6 @@ include 16f18857
 pragma target clock 4_000_000
 pragma target WDT DISABLED
 pragma target string_heap_size 15
-pragma target fat_pointers 3byte
 include strings_dynamic
 include print
 

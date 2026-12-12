@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topic PUBLIC "-//OASIS//DTD DITA Topic//EN"
+"topic.dtd">
+<topic id="code_location" xml:lang="en-US">
+  <title>CODE_LOCATION</title>
+
+  <body>
+    <p>Format:</p>
+
+    <codeblock>          PRAGMA CODE_LOCATION cexpr</codeblock>
+
+    <p>Sets the address at which generated code is placed. The address must be
+    greater than zero.</p>
+
+    <codeblock>PRAGMA CODE_LOCATION 0x1000   -- ESP32: image at the ROM boot slot</codeblock>
+
+    <p>Device files use it to put an image where its loader expects to find
+    it. The ESP32 device file places the image at 0x1000, the address the ROM
+    bootloader reads; on PIC32, <codeph>PRAGMA TARGET IMAGE BFM</codeph> sets
+    it to 0xBFC00000 for a boot-flash image.</p>
+
+    <p>This is a chip-definition pragma. The classic PIC back ends do not read
+    it. On ESP32 an explicit <codeph>PRAGMA BOOTLOADER</codeph> offset takes
+    precedence over it when both are given.</p>
+  </body>
+</topic>

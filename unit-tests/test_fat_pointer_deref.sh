@@ -108,18 +108,19 @@ forever loop
 end loop
 JAL
 
-( cd "$WORK/esc" && JALV2_FAT_PTR3=off "$CC" "${INC[@]}" \
+( cd "$WORK/esc" && "$CC" "${INC[@]}" \
     16f18857_fat_pointer_escape.jal >log 2>&1 )
 if grep -q "0 errors" "$WORK/esc/log"; then
-  echo "ok   escaped bind: fat without the knob"
+  echo "ok   escaped bind: fat without a knob"
 else
   echo "FAIL: escaped bind did not compile"; sed 's/^/     /' "$WORK/esc/log"
   fails=$((fails + 1))
 fi
-# the bind must store a TAG (0x20 = id 1 on 14H), not a linear address --
-# without this the dispatch would still "pass" by falling through tag 0
-esc_tag=$(awk '/movwf +v_p\+1/{print prev} {prev=$0}' \
-    "$WORK/esc/16f18857_fat_pointer_escape.asm" 2>/dev/null | grep -c "movlw *32")
+# the bind must store a TAG (id 1 in byte 2 of the 14H 3-byte pointer), not a
+# linear address -- without this the dispatch would still "pass" by falling
+# through tag 0
+esc_tag=$(awk '/movwf +v_p\+2/{print prev} {prev=$0}' \
+    "$WORK/esc/16f18857_fat_pointer_escape.asm" 2>/dev/null | grep -c "movlw *1$")
 if [ "${esc_tag:-0}" -ge 1 ]; then
   echo "ok   the escaped bind stores a tag, not a linear address"
 else
@@ -141,47 +142,9 @@ else
   echo "FAIL: no dispatch on the escaped deref (esc_seg=$esc_seg)"; fails=$((fails + 1))
 fi
 
-# --- the id cap: 3 on 14H (F0b's tag layout), refused ONCE ---------------
-mkdir -p "$WORK/cap"
-cat > "$WORK/cap/cap4.jal" <<'JAL'
-include 16f18857
-var volatile byte b1[200]
-var volatile byte b2[200]
-var volatile byte b3[200]
-var volatile byte b4[200]
-var pointer p1 as var byte[200]
-var pointer p2 as var byte[200]
-var pointer p3 as var byte[200]
-var pointer p4 as var byte[200]
-p1 is b1
-p2 is b2
-p3 is b3
-p4 is b4
-forever loop
-end loop
-JAL
-sed '/b4\[200\]/d; /p4 as var/d; /p4 is/d' "$WORK/cap/cap4.jal" > "$WORK/cap/cap3.jal"
-( cd "$WORK/cap" && JALV2_FAT_FORCE=1 JALV2_FAT_PTR3=off \
-    "$CC" "${INC[@]}" cap4.jal >log4 2>&1 )
-cap_ct=$(grep -c "too many address-taken multi-segment objects" "$WORK/cap/log4")
-if [ "${cap_ct:-0}" -eq 1 ] && grep -q "3 ids on this core" "$WORK/cap/log4"; then
-  echo "ok   4 fat objects on 14H: refused once, naming the 3-id cap"
-else
-  echo "FAIL: the id cap diagnostic (count=$cap_ct)"; sed 's/^/     /' "$WORK/cap/log4" | head -6
-  fails=$((fails + 1))
-fi
-( cd "$WORK/cap" && JALV2_FAT_FORCE=1 JALV2_FAT_PTR3=off \
-    "$CC" "${INC[@]}" cap3.jal >log3 2>&1 )
-if grep -q "0 errors" "$WORK/cap/log3"; then
-  echo "ok   3 fat objects on 14H: compiles"
-else
-  echo "FAIL: 3 fat objects refused"; sed 's/^/     /' "$WORK/cap/log3" | head -6
-  fails=$((fails + 1))
-fi
-
 # --- the tag lives in a DIFFERENT place per target: classic 14 puts the id at
-# --- bit 1 (mask 0x7E), 14H at bit 5 (0x60).  Emit-level check on the classic
-# --- core, whose ladder is also the FSR/IRP one.
+# --- bit 1 (mask 0x7E); 14H keeps it in byte 2 of its 3-byte pointer.  Emit-level
+# --- check on the classic core, whose ladder is also the FSR/IRP one.
 mkdir -p "$WORK/c14"
 cat > "$WORK/c14/c14.jal" <<'JAL'
 include 16f887
@@ -216,10 +179,10 @@ else
   echo "FAIL: classic 14 tag/dispatch (tag=$c14_tag seg=$c14_seg)"; fails=$((fails + 1))
 fi
 
-# --- F4a: `pragma target fat_pointers` is packaged with the program --------
-# `on` is accepted as a no-op (the engine is the only mode), `3byte`/`2byte`
-# choose the 14H width, and `off` is a compile error: the classic
-# representation was removed on 2026-11-24.
+# --- F4a: the removed `pragma target fat_pointers` is refused -------------
+# The pragma used to select the 14H pointer width; the 3-byte form is now the
+# only form, so a program that still carries the pragma gets one error naming
+# the change.
 mkdir -p "$WORK/pragma"
 cat > "$WORK/pragma/body.jal" <<'JAL'
 include 16f887
@@ -242,30 +205,25 @@ if p[i] != 101 then bad = 1 end if
 forever loop
 end loop
 JAL
-{ echo "pragma target fat_pointers on"; cat "$WORK/pragma/body.jal"; } > "$WORK/pragma/on.jal"
-{ echo "pragma target fat_pointers off"; cat "$WORK/pragma/body.jal"; } > "$WORK/pragma/off.jal"
 cp "$WORK/pragma/body.jal" "$WORK/pragma/none.jal"
-cp "$WORK/pragma/body.jal" "$WORK/pragma/bad.jal"
-sed -i '1i pragma target fat_pointers maybe' "$WORK/pragma/bad.jal"
 
-( cd "$WORK/pragma" && "$CC" "${INC[@]}" on.jal >on.log 2>&1 )
-if grep -q "0 errors" "$WORK/pragma/on.log" \
-    && [ "$(grep -c "call.*pic_fat_seg_addr" "$WORK/pragma/on.asm" 2>/dev/null)" -ge 2 ]; then
-  echo "ok   pragma fat_pointers on: accepted as a no-op (fat dispatch present)"
-else
-  echo "FAIL: the pragma on value broke the engine"
-  tail -4 "$WORK/pragma/on.log" | sed 's/^/     /'; fails=$((fails + 1))
-fi
-
-if ( cd "$WORK/pragma" && "$CC" "${INC[@]}" off.jal >off.log 2>&1 ); then
-  echo "FAIL: pragma fat_pointers off was accepted"
-  fails=$((fails + 1))
-elif grep -q "classic pointer representation was removed" "$WORK/pragma/off.log"; then
-  echo "ok   pragma fat_pointers off: refused with the removal diagnostic"
-else
-  echo "FAIL: no diagnostic for pragma off"; tail -4 "$WORK/pragma/off.log" | sed 's/^/     /'
-  fails=$((fails + 1))
-fi
+for val in on 3byte 2byte off; do
+  { echo "pragma target fat_pointers $val"; cat "$WORK/pragma/body.jal"; } \
+      > "$WORK/pragma/removed.jal"
+  rm -f "$WORK/pragma/removed.asm" "$WORK/pragma/removed.hex"
+  ( cd "$WORK/pragma" && "$CC" "${INC[@]}" removed.jal >removed.log 2>&1 )
+  if [ -f "$WORK/pragma/removed.hex" ]; then
+    echo "FAIL: removed pragma value '$val' installed an image"
+    fails=$((fails + 1))
+  elif grep -q "pragma target fat_pointers was removed" \
+      "$WORK/pragma/removed.log"; then
+    echo "ok   removed pragma '$val': refused with the migration diagnostic"
+  else
+    echo "FAIL: no diagnostic for the removed pragma value '$val'"
+    tail -4 "$WORK/pragma/removed.log" | sed 's/^/     /'
+    fails=$((fails + 1))
+  fi
+done
 
 if ( cd "$WORK/pragma" && "$CC" "${INC[@]}" none.jal >none.log 2>&1 ) \
     && [ "$(grep -c "call.*pic_fat_seg_addr" "$WORK/pragma/none.asm" 2>/dev/null)" -ge 2 ]; then
@@ -275,20 +233,11 @@ else
   tail -4 "$WORK/pragma/none.log" | sed 's/^/     /'; fails=$((fails + 1))
 fi
 
-if ( cd "$WORK/pragma" && "$CC" "${INC[@]}" bad.jal >bad.log 2>&1 ); then
-  echo "FAIL: a bad pragma value was accepted"
-  fails=$((fails + 1))
-elif grep -q "pragma target fat_pointers expects on, 3byte or 2byte" "$WORK/pragma/bad.log"; then
-  echo "ok   a bad pragma value is reported"
-else
-  echo "FAIL: no diagnostic for a bad pragma value"; fails=$((fails + 1))
-fi
-
 # --- F4: a ROM const pointer alongside a fat RAM pointer -------------------
-# The ROM marker is bit 7 of the pointer; the tag mask (0x60 on 14H) clears it,
-# so a ROM pointer reads as tag 0 and takes the linear/PTR_READ path.  This arm
-# proves that coexistence: one chunked RAM object (so ids exist) plus a
-# const-table pointer, both measured.
+# The ROM marker is bit 7 of the top byte; the tag mask (0x7F in byte 2 on the
+# 14H 3-byte pointer) clears it, so a ROM pointer reads as tag 0 and takes the
+# linear/PTR_READ path.  This arm proves that coexistence: one chunked RAM
+# object (so ids exist) plus a const-table pointer, both measured.
 mkdir -p "$WORK/rom"
 cat > "$WORK/rom/rom.jal" <<'JAL'
 -- @picsim_validate begin
@@ -395,9 +344,8 @@ else
   echo "skip gpsim not available"
 fi
 
-# --- F4 default: the 3-byte form's tag lives in BYTE 2 (mask 127) -----------
-# With 3-byte pointers the default on 14H, the bind must store the id in byte 2
-# and the dispatch must mask with 127 (the 2-byte form used byte 1 / mask 96).
+# --- F4: the tag lives in BYTE 2 of the 14H 3-byte pointer (mask 127) -------
+# The bind must store the id in byte 2 and the dispatch must mask with 127.
 mkdir -p "$WORK/p3def"
 cat > "$WORK/p3def/def.jal" <<'JAL'
 include 16f18857
@@ -430,42 +378,11 @@ else
   tail -3 "$WORK/p3def/log" | sed 's/^/     /'; fails=$((fails + 1))
 fi
 
-# --- F4: `pragma target fat_pointers 3byte` (3-byte pointers on 14H) -------
-# The 2-byte 14H form carries the tag in byte 1 (3 ids); the 3-byte form moves
-# it to byte 2 (127 ids).  The size AND the target kind must switch together
-# (a size-only probe compiled but ran wrong: the bind and the deref disagreed).
+# --- the default 3-byte form supports more than the old 3-id cap -----------
+# The removed 2-byte 14H form encoded only 3 ids; the 3-byte tag encodes 127,
+# so four fat objects compile with no pragma.
 mkdir -p "$WORK/p3"
-cat > "$WORK/p3/p3.jal" <<'JAL'
--- @picsim_validate begin
--- steps: 2000000
--- frequency_hz: auto
--- expect byte v_got 38
--- @picsim_validate end
-pragma target fat_pointers 3byte
-include 16f18857
-pragma target clock 4_000_000
-pragma target WDT DISABLED
-var volatile byte big[200]
-var byte i
-var volatile byte got = 0
-var pointer p as var byte[200]
-procedure check is
-  var pointer q as var byte[200]
-  q = p
-  got = q[37]
-end procedure
-for 200 using i loop
-  big[i] = i + 1
-end loop
-p is big
-check()
-forever loop
-end loop
-JAL
-sed 's/expect byte v_got 38/expect byte v_got 39/' "$WORK/p3/p3.jal" \
-    > "$WORK/p3/p3_neg.jal"
 cat > "$WORK/p3/four.jal" <<'JAL'
-pragma target fat_pointers 3byte
 include 16f18857
 pragma target clock 4_000_000
 pragma target WDT DISABLED
@@ -496,31 +413,10 @@ JAL
 ( cd "$WORK/p3" && "$CC" "${INC[@]}" four.jal \
     >four.log 2>&1 )
 if grep -q "0 errors" "$WORK/p3/four.log"; then
-  echo "ok   pragma 3byte: 4 fat objects compile on 14H (127 ids)"
+  echo "ok   default 3-byte: 4 fat objects compile on 14H (127 ids)"
 else
-  echo "FAIL: 4 fat objects failed under pragma 3byte"
+  echo "FAIL: 4 fat objects failed on the default 3-byte form"
   tail -4 "$WORK/p3/four.log" | sed 's/^/     /'; fails=$((fails + 1))
-fi
-P3_PICSIM="${PICSIM_DIR:-$REPO/../tmp/picsim-try/picsim}"
-if [ -x "$P3_PICSIM" ] && [ -f "$REPO/sims/picsim_validate_engine.py" ]; then
-  if ( cd "$REPO" && \
-      python3 sims/picsim_validate_engine.py "$WORK/p3/p3.jal" \
-      --picsim "$P3_PICSIM" --compiler "$CC" > "$WORK/p3/pos.log" 2>&1 ); then
-    echo "ok   pragma 3byte: escaped deref measures 38 (3-byte pointer)"
-  else
-    echo "FAIL: pragma 3byte measurement"; tail -8 "$WORK/p3/pos.log" | sed 's/^/     /'
-    fails=$((fails + 1))
-  fi
-  if ( cd "$REPO" && \
-      python3 sims/picsim_validate_engine.py "$WORK/p3/p3_neg.jal" \
-      --picsim "$P3_PICSIM" --compiler "$CC" > "$WORK/p3/neg.log" 2>&1 ); then
-    echo "FAIL: pragma 3byte negative control PASSED"
-    fails=$((fails + 1))
-  else
-    echo "ok   pragma 3byte: negative control fails as it must"
-  fi
-else
-  echo "skip picsim engine not available"
 fi
 
 # --- 14H ESCAPED deref: a MEASUREMENT, not a guard, and a negative control -

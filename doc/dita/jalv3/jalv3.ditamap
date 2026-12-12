@@ -29,9 +29,7 @@
   </chapter>
 
   <chapter href="variables_constants_aliases.dita">
-    <topicref href="types.dita">
-      <topicref href="wide_integers.dita"/>
-    </topicref>
+    <topicref href="types.dita"/>
 
     <topicref href="arrays.dita">
       <topicref href="multidimensional_arrays.dita"/>
@@ -66,6 +64,8 @@
     <topicref href="casting.dita"/>
 
     <topicref href="text_conversion.dita"/>
+
+    <topicref href="count.dita"/>
 
     <topicref href="expressions.dita"/>
   </chapter>
@@ -111,7 +111,6 @@
   <chapter href="pointers.dita">
     <topicref href="pointer_calls.dita"/>
 
-    <topicref href="fat_pointers.dita"/>
   </chapter>
 
   <chapter href="interrupts.dita"/>

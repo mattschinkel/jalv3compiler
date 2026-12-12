@@ -59,7 +59,7 @@ CORES = [
 
 TAG_FOLD = """
 procedure sink(byref in a[]) is
-   if _is_array() then
+   if _is_array(a) then
       out = 1
    else
       out = 2
@@ -75,7 +75,7 @@ end procedure
 
 MASKED_FOLD = """
 procedure sink(byref in a[], byte in x) is
-   if _is_array() & (x == 0) then
+   if _is_array(a) & (x == 0) then
       out = 1
    else
       out = 2
@@ -95,7 +95,7 @@ end procedure
 
 LOGICAL_FOLD = """
 procedure sink(byref in a[], bit in flag) is
-   if _is_array() & flag then
+   if _is_array(a) & flag then
       out = 1
    else
       out = 2
@@ -148,11 +148,11 @@ REFUSE_INDIRECT = (
 # feature -> (kind, ...)
 FEATURES = [
     ("tag_fold", "fold", TAG_FOLD, TAG_FOLD_HAND, "sink(m1)", CONST_ARRAY,
-     "uniform `_is_array()` folds away"),
+     "uniform `_is_array(a)` folds away"),
     ("masked_predicate", "fold", MASKED_FOLD, MASKED_HAND, "sink(m1, 0)",
-     CONST_ARRAY, "`_is_array() & (x == 0)` folds to `x == 0`"),
+     CONST_ARRAY, "`_is_array(a) & (x == 0)` folds to `x == 0`"),
     ("logical_fold", "fold", LOGICAL_FOLD, LOGICAL_HAND, "sink(m1, 0)",
-     CONST_ARRAY, "`_is_array() & flag` folds to `flag`"),
+     CONST_ARRAY, "`_is_array(a) & flag` folds to `flag`"),
     ("byref_view_const", "capability", VIEW_CONST, None, "sink(m1)",
      CONST_ARRAY, "constant-index view through a byref formal"),
     ("byref_view_runtime", "accept", VIEW_RUNTIME, None,
