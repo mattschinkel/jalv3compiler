@@ -30,8 +30,8 @@ IF x &gt;= "0" THEN ...      -- 48</codeblock>
     <p>A chain of literals is compile-time text: it folds to one constant
     string (no heap) when every operand is constant. A literal stores
     exactly the characters between its quotes, with no terminating zero; a
-    string's <em>text</em> ends at the first zero byte, which matters for a
-    zero-padded declaration such as <codeph>CONST STRING[8] C = "ab"</codeph>
+    string's <i>text</i> ends at the first zero byte, which matters for a
+    zero-padded variable such as <codeph>VAR STRING*8 C = "ab"</codeph>
     (see <xref href="strings_fixed.dita"/>).</p>
   </body>
 </topic>

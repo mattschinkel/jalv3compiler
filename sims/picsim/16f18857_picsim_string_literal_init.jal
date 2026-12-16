@@ -5,12 +5,12 @@
 -- Compiler: JALv2
 --
 -- Description:
---    String initializers now take a `&` chain: `"hello" & 26` folds to
---    "hello26" (COUNT 7), a sized const `[7] = "a" & 5` holds "a5" plus
---    zeros (COUNT 7 = capacity), and the fixed variable forms work with
---    **no** `string_heap_size` pragma at all (the all-const chain never
---    allocates a heap cell).  `var string[] S2 = "a" & "b"` infers the
---    capacity 2 from the folded text.  See
+--    String initializers take a `&` chain: `"hello" & 26` folds to
+--    "hello26" (COUNT 7); a constant is exactly its text, so
+--    `const string C2 = "a" & 5` holds "a5" (COUNT 2); a `var string*4`
+--    holds "a5" plus zeros (COUNT 4 = capacity).  The fixed forms work
+--    with **no** `string_heap_size` pragma at all (the all-const chain
+--    never allocates a heap cell).  See
 --    docs/designs/string_promotion_20261210.md.
 --
 -- @picsim_validate begin
@@ -21,10 +21,9 @@
 -- expect byte v_c1_4 111
 -- expect byte v_c1_5 50
 -- expect byte v_c1_6 54
--- expect byte v_n2 7
+-- expect byte v_n2 2
 -- expect byte v_c2_0 97
 -- expect byte v_c2_1 53
--- expect byte v_c2_2 0
 -- expect byte v_s1_0 97
 -- expect byte v_s1_1 53
 -- expect byte v_n3 2
@@ -44,9 +43,9 @@ pin_A0_direction = OUTPUT
 include regression
 
 const string C1 = "hello" & 26
-const string[7] C2 = "a" & 5
-var string[4] S1 = "a" & 5
-var string[] S2 = "a" & "b"
+const string C2 = "a" & 5
+var string*4 S1 = "a" & 5
+var string*2 S2 = "a" & "b"
 
 var volatile byte n1 = 0
 var volatile byte n2 = 0
@@ -57,7 +56,6 @@ var volatile byte c1_5 = 0
 var volatile byte c1_6 = 0
 var volatile byte c2_0 = 0
 var volatile byte c2_1 = 0
-var volatile byte c2_2 = 0
 var volatile byte s1_0 = 0
 var volatile byte s1_1 = 0
 var volatile byte s2_0 = 0
@@ -73,7 +71,6 @@ procedure _run() is
    n2 = COUNT(C2)
    c2_0 = C2[0]
    c2_1 = C2[1]
-   c2_2 = C2[2]
    s1_0 = S1[0]
    s1_1 = S1[1]
    n3 = COUNT(S2)

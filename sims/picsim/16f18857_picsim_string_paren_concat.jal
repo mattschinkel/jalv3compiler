@@ -8,7 +8,7 @@
 --    A string chain or assignment operand may be a parenthesized
 --    expression: `S = (5 & "a")`, `S = 5 & (T)` and
 --    `S = (5 & "a") & "x"`, plus a parenthesized initializer
---    `VAR STRING[4] D = (5 & "a")`.  All are fixed-destination stores, so
+--    `VAR STRING*4 D = (5 & "a")`.  All are fixed-destination stores, so
 --    no heap pragma is present.  Before the fix the operand parser accepted
 --    only identifiers and constants, and a leading `(` was an unexpected
 --    token.
@@ -39,11 +39,11 @@ pin_A0_direction = OUTPUT
 
 include regression
 
-var string[8] A
-var string[8] B = "zz"
-var string[8] C
-var string[4] D = (5 & "a")
-var string[8] E
+var string*8 A
+var string*8 B = "zz"
+var string*8 C
+var string*4 D = (5 & "a")
+var string*8 E
 var volatile byte a0 = 0
 var volatile byte a1 = 0
 var volatile byte c0 = 0

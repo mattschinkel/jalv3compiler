@@ -8,7 +8,10 @@
 --
 
 -- Description:
---    Demonstrates the dynamic string heap and fixed-size strings. Prints a
+--    Demonstrates the dynamic string heap and fixed-capacity strings: the
+--    `STRING*N` type, constants (exactly their text), arrays of strings
+--    (fixed and dynamic, declared with a dimension or with a `{...}`
+--    initializer) and the heap `var string` operations. Prints a
 --    self-check transcript over the serial port.
 
 -- Notes:
@@ -66,16 +69,23 @@ var string greeting
 var string name
 var string out
 var string expected
+var string*16 fixed        -- fixed capacity: 16 bytes, no heap
+var string names = {"alpha","beta"}      -- two dynamic strings (count inferred)
+var string*8 tags = {"one","two"}        -- two fixed strings (count inferred)
+const string short_tag = "JALv3"  -- a constant is exactly its text
+const string labels = {"abc","def","ghijkl"}  -- inferred constant array
 var byte src[4]
 var byte cnt
 var dword addr
 var sqword big_signed
 var byte checks = 0
+var byte li
+var byte lsum = 0
 
 print_string(serial_data, "========================================\r\n")
-print_string(serial_data, "  JALv2 PIC18F4620 demo: dynamic strings\r\n")
-print_string(serial_data, "  var string on a compacting heap,\r\n")
-print_string(serial_data, "  & chains, COUNT(), == compares\r\n")
+print_string(serial_data, "  JALv2 PIC18F4620 demo: strings\r\n")
+print_string(serial_data, "  fixed STRING*N, constants, arrays of strings,\r\n")
+print_string(serial_data, "  var string on a compacting heap, & chains, COUNT()\r\n")
 print_string(serial_data, "========================================\r\n")
 
 print_string(serial_data, "--- basics: assign + COUNT --------------\r\n")
@@ -161,6 +171,54 @@ else
    print_string(serial_data, "float-chain ==:  MISMATCH\r\n")
 end if
 
+-- Fixed-capacity strings, constants and arrays of strings
+print_string(serial_data, "--- fixed strings, constants, arrays -----\r\n")
+fixed = "fixed text"                 -- zero-padded to the 16-byte capacity
+if (COUNT(fixed) == 16) & (fixed == "fixed text") then
+   checks = checks + 1
+   print_string(serial_data, "fixed:          16 bytes, compares by text\r\n")
+else
+   print_string(serial_data, "fixed:          MISMATCH\r\n")
+end if
+if (COUNT(short_tag) == 5) & (short_tag == "JALv3") then
+   checks = checks + 1
+   print_string(serial_data, "const:          text length 5, exact\r\n")
+else
+   print_string(serial_data, "const:          MISMATCH\r\n")
+end if
+if (COUNT(names) == 2) & (COUNT(names[0]) == 5 & names[1][0] == byte("b")) then
+   checks = checks + 1
+   print_string(serial_data, "dynamic array:  2 handles, element text/char\r\n")
+else
+   print_string(serial_data, "dynamic array:  MISMATCH\r\n")
+end if
+if (COUNT(tags) == 2) & (COUNT(tags[0]) == 8) & (tags[1] == "two") then
+   checks = checks + 1
+   print_string(serial_data, "fixed array:    2 x 8 bytes, compares by text\r\n")
+else
+   print_string(serial_data, "fixed array:    MISMATCH\r\n")
+end if
+if (COUNT(labels) == 3) & (COUNT(labels[0]) == 3) & (COUNT(labels[2]) == 6) & (labels[0] == "abc") & (labels[2] == "ghijkl") then
+   checks = checks + 1
+   print_string(serial_data, "const array:    3 texts, per-text COUNT\r\n")
+else
+   print_string(serial_data, "const array:    MISMATCH\r\n")
+end if
+
+-- Walk the ragged constant array with a runtime index
+print_string(serial_data, "--- for loop over ragged const array -------\r\n")
+for COUNT(labels) using li loop
+   lsum = lsum + COUNT(labels[li])
+   print_string(serial_data, labels[li])
+   print_crlf(serial_data)
+end loop
+if lsum == 12 then
+   checks = checks + 1
+   print_string(serial_data, "for loop:       3 elements, sum 12\r\n")
+else
+   print_string(serial_data, "for loop:       MISMATCH\r\n")
+end if
+
 -- Build a string from a byte array
 print_string(serial_data, "--- string_from_array --------------------\r\n")
 src[0] = "d"
@@ -181,8 +239,8 @@ end if
 print_string(serial_data, "--- result --------------------------------\r\n")
 print_string(serial_data, "checks passed: ")
 print_byte_dec(serial_data, checks)
-print_string(serial_data, " of 7\r\n")
-if checks == 7 then
+print_string(serial_data, " of 13\r\n")
+if checks == 13 then
    print_string(serial_data, "ALL STRING CHECKS PASSED\r\n")
 else
    print_string(serial_data, "SOME CHECKS FAILED - see sections above\r\n")

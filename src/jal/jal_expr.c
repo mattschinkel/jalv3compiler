@@ -367,7 +367,8 @@ boolean_t jal_parse_subscript(pfile_t *pf, value_t *pval,
   }
   if ((value_is_array(val) || value_is_pointer(val))
     && pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "[")) {
-      value_t n;
+      value_t   n;
+      boolean_t openarray;
 
       if (value_is_pointer(val)
           && !jal_data_pointer_pointee_is_array(val)
@@ -386,6 +387,9 @@ boolean_t jal_parse_subscript(pfile_t *pf, value_t *pval,
       }
 
       rc = BOOLEAN_TRUE;
+      openarray = value_is_pointer(val) && value_def_get(val)
+        && variable_def_flag_test(value_def_get(val),
+             VARIABLE_DEF_FLAG_OPENARRAY);
       pf_token_get(pf, PF_TOKEN_NEXT);
       n = jal_parse_expr(pf);
       if (n) {
@@ -415,7 +419,7 @@ boolean_t jal_parse_subscript(pfile_t *pf, value_t *pval,
        * string and used to read `p + i` -- handle bytes and adjacent RAM --
        * with no diagnostic.  No static bound: like a direct heap string the
        * handle's 3-byte array count is not the text capacity. */
-      if (n && jal_string_pointer_is(val)
+      if (n && jal_string_pointer_is(val) && !openarray
           && !jal_value_points_to_callable_function(val)) {
         variable_def_t pto;
         value_t        view;
@@ -434,6 +438,65 @@ boolean_t jal_parse_subscript(pfile_t *pf, value_t *pval,
           value_release(view);
         }
         value_release(n);
+        *pval = val;
+        if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, "]")) {
+          pf_token_get(pf, PF_TOKEN_NEXT);
+        }
+        return rc;
+      }
+      if (n && jal_string_is_dynamic(val) && !jal_string_pointer_is(val)) {
+        /* a heap-string character subscript: keep the handle (and its
+         * location, baseofs -- the element offset in an array of handles)
+         * and record the character index in baseofs2 */
+        value_t view;
+
+        view = value_clone(val);
+        if (view) {
+          value_baseofs2_set(view, n);
+          value_release(val);
+          val = view;
+        }
+        value_release(n);
+        *pval = val;
+        if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, "]")) {
+          pf_token_get(pf, PF_TOKEN_NEXT);
+        }
+        return rc;
+      }
+      if (n && !value_is_const(n) && !value_is_float(n)
+          && (value_is_bit(n) || (value_sz_get(n) <= 2))
+          && jal_string_12bit_fixed_runtime_base_p(pf, val)) {
+        /* a direct fixed string with a runtime character index: keep the
+         * string value and record the index in baseofs2, so the rvalue and
+         * store paths can emit the unrolled 12-bit dispatch. */
+        value_t view;
+
+        view = value_clone(val);
+        if (view) {
+          value_baseofs2_set(view, n);
+          value_flag_set(view, VALUE_FLAG_STRING_FIXED_INDEX);
+          value_release(val);
+          val = view;
+        }
+        value_release(n);
+        *pval = val;
+        if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, "]")) {
+          pf_token_get(pf, PF_TOKEN_NEXT);
+        }
+        return rc;
+      }
+      if (n && jal_string_ragged_array_p(val)) {
+        /* a ragged constant string array has no uniform stride: a constant
+         * index selects the exact element, a runtime index reads the offset
+         * table and yields a runtime-length view */
+        value_t elem;
+
+        elem = jal_string_ragged_element_get(pf, val, n);
+        value_release(n);
+        if (elem) {
+          value_release(val);
+          val = elem;
+        }
         *pval = val;
         if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, "]")) {
           pf_token_get(pf, PF_TOKEN_NEXT);
@@ -768,7 +831,8 @@ boolean_t jal_parse_subscript(pfile_t *pf, value_t *pval,
           value_dereference(tmp);
           after_type = value_type_get(tmp);
           if (VARIABLE_DEF_TYPE_ARRAY == after_type && pointee_saved
-              && VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(pointee_saved)) {
+              && VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(pointee_saved)
+              && !openarray) {
             variable_def_member_t am;
 
             am = variable_def_member_get(value_def_get(tmp));
@@ -1302,6 +1366,14 @@ value_t jal_parse_value(pfile_t *pf, jal_parse_value_type_t type)
        * view for the emitted payload load so the byte composes with
        * everything downstream (==, chains, call arguments). */
       if ((JAL_PARSE_VALUE_TYPE_RVALUE == type) && val
+          && jal_string_fixed_index_p(val)) {
+        value_t byte_val = jal_string_subscript_read_emit(pf, val);
+
+        if (byte_val) {
+          value_release(val);
+          val = byte_val;
+        }
+      } else if ((JAL_PARSE_VALUE_TYPE_RVALUE == type) && val
           && jal_string_subscript_value_is(val)) {
         value_t byte_val = VALUE_NONE;
 
@@ -1458,6 +1530,16 @@ static value_t jal_value_count_lower(pfile_t *pf, value_t tmp,
     v = VALUE_NONE;
   } else if (jal_string_is_dynamic(v)) {
     val = jal_string_length_value_get(pf, v);
+  } else if (value_is_array(v)
+      && value_def_get(v)
+      && variable_def_flag_test(value_def_get(v), VARIABLE_DEF_FLAG_STRING)
+      && !variable_def_flag_test(value_def_get(v),
+           VARIABLE_DEF_FLAG_STRING_DYNAMIC)
+      && value_variable_get(v)
+      && variable_is_const(value_variable_get(v))) {
+    /* a constant string is exactly its text: a zero-padded element of an
+     * inferred constant string array counts only the characters */
+    val = jal_string_const_text_len_value_get(pf, v);
   } else if (value_is_array(v)) {
     val = pfile_constant_get(pf,
         variable_def_member_ct_get(
@@ -2374,6 +2456,14 @@ value_t jal_parse_expr(pfile_t *pf)
   prev_op  = OPERATOR_NULL;
   do {
     val = value_get(pf);
+    if (val && jal_string_ragged_array_p(val)
+        && !(pfile_parse_count_operand(pf)
+          && pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, ")"))) {
+      /* a ragged constant string array has no whole-value meaning */
+      pfile_log(pf, PFILE_LOG_ERR,
+          "a ragged constant string array cannot be used as a whole; "
+          "index one element");
+    }
     if (val
         && (OPERATOR_NULL == prev_op
           || !operator_is_relation(prev_op))

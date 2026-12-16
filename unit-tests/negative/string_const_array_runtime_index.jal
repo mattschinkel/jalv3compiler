@@ -1,0 +1,10 @@
+-- negative: a runtime-indexed ragged constant string array needs indirect
+-- addressing, which the 12-bit core lacks
+include 12f508
+const string name = {"abc","def","ghijkl"}
+var byte i
+var byte b
+i = 1
+b = name[i][0]
+forever loop
+end loop

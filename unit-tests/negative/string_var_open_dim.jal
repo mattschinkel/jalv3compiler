@@ -1,0 +1,6 @@
+-- negative: capacity must be a width, not an open bracket
+include 16f1825
+pragma target clock 20_000_000
+var string[] s = "ab"
+forever loop
+end loop

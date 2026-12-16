@@ -108,6 +108,9 @@ void pfile_proc_free(pfile_proc_t *proc, pfile_t *pf)
 
     clone            = proc->str_clones;
     proc->str_clones = clone->link;
+    if (clone->caps) {
+      FREE(clone->caps);
+    }
     FREE(clone);
   }
   pfile_block_free(proc->block_root, pf);

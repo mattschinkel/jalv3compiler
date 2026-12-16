@@ -1,16 +1,25 @@
 #!/bin/bash
 # Author: Matthew Schinkel, Copyright (c) 2026, all rights reserved.
-# Pins the PIC_12 string gate (docs/fixes/2026/fix_pic12_string_support.md).
+# Pins the 12-bit string boundary.
 #
-# A 12-bit core has no FSR/INDF and no PCLATH, so the string runtime cannot
-# be built for it.  Before this gate, `var string s; s = "xy"` on a 12F508
-# produced 90 diagnostics -- one "_irp not found" per instruction of the heap
-# initialiser, plus "_pclath not found" -- because the error surfaced at
-# resolve time, after the whole string runtime had been emitted.
+# A 12-bit core has no FSR/INDF and no PCLATH.  Dynamic heap strings and any
+# string operation that needs a runtime address cannot be built for it.
+# Fixed strings are plain byte arrays at known addresses, so direct operations
+# work: declarations, constant initialisers and chains, arrays, COUNT, constant
+# subscripts, direct assignment/comparison, fixed-width string formals
+# (including staged literal actuals), runtime character indexing (a
+# constant-position read/write dispatch with a guarded out-of-range), and
+# read-only open byte-array formals whose body uses COUNT and character
+# subscripts (for example print_string) when called with a direct fixed string.
+# Dynamic STRING, plain byte-array actuals, pointer formals, out/in-out
+# open-array formals, whole-string operations on an open-array formal, runtime
+# element indexing into an array of strings, runtime-length concatenation and
+# numeric conversion are gated or reported by the back end's no-indirect
+# diagnostic.
 #
-# The gate reports ONCE, at the string construct, and keeps codegen from
-# running (the parse-time error makes the compiler skip the p-code dump), so
-# the user sees one line and gets no HEX.
+# The front-end gate reports ONCE, at the construct, and keeps codegen from
+# running, so the user sees one line and gets no HEX.  The back-end
+# diagnostic is also pinned below.
 #
 # Boundary that must NOT move: a string LITERAL used as data (the device
 # files themselves carry `const byte PICTYPE[] = "12F508"`, and jallib uses
@@ -26,7 +35,9 @@ CC=${1:-$REPO/bin/beta/jalv3-x86-64}
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 INC="-s $REPO/demo_lib -s $REPO/third_party/jallib/lib"
-MSG="strings are not supported on the 12-bit core"
+MSG="dynamic strings are not supported on the 12-bit core; use a fixed STRING*N"
+MSG_OP="12-bit core: this string operation needs indirect addressing"
+MSG_BACKEND="12-bit core: no indirect addressing"
 fails=0
 
 run() { # file -> compiler output; exit status kept in $rc
@@ -34,16 +45,16 @@ run() { # file -> compiler output; exit status kept in $rc
   rc=$?
 }
 
-expect_gate() { # name file
-  local name=$1 file=$2 hits
+expect_gate() { # name file [phrase]
+  local name=$1 file=$2 phrase=${3:-$MSG} hits
   run "$file"
-  hits=$(printf '%s\n' "$out" | grep -c "$MSG")
+  hits=$(printf '%s\n' "$out" | grep -cF "$phrase")
   if [[ "$rc" -eq 0 ]]; then
     echo "FAIL $name: expected a non-zero exit, got 0"
     printf '%s\n' "$out" | tail -5 | sed 's/^/     /'
     fails=$((fails + 1))
   elif [[ "$hits" -ne 1 ]]; then
-    echo "FAIL $name: expected exactly ONE '$MSG', got $hits:"
+    echo "FAIL $name: expected exactly ONE '$phrase', got $hits:"
     printf '%s\n' "$out" | grep -E "error|warning" | head -8 | sed 's/^/     /'
     fails=$((fails + 1))
   elif printf '%s\n' "$out" | grep -qE "_irp' not found|_pclath' not found"; then
@@ -61,7 +72,7 @@ expect_gate() { # name file
 expect_no_gate() { # name file [must-contain]
   local name=$1 file=$2 want=${3:-} hits
   run "$file"
-  hits=$(printf '%s\n' "$out" | grep -c "$MSG")
+  hits=$(printf '%s\n' "$out" | grep -cF -e "$MSG" -e "$MSG_OP")
   if [[ "$hits" -ne 0 ]]; then
     echo "FAIL $name: 12-bit gate fired on a non-12-bit target:"
     printf '%s\n' "$out" | grep "$MSG" | sed 's/^/     /'
@@ -97,6 +108,16 @@ pragma target MCLR EXTERNAL
 EOF
 }
 
+pic12_509_head() { # file
+  cat > "$1" << 'EOF'
+include 12f509
+pragma target clock 4_000_000
+pragma target OSC INTOSC_NOCLKOUT
+pragma target WDT DISABLED
+pragma target MCLR EXTERNAL
+EOF
+}
+
 # --- 1: the dynamic string TYPE is refused ---------------------------
 pic12_head "$WORK/dyn.jal"
 cat >> "$WORK/dyn.jal" << 'EOF'
@@ -107,28 +128,233 @@ end loop
 EOF
 expect_gate "var string on 12f508" "$WORK/dyn.jal"
 
-# --- 2: the fixed/const string type is refused ----------------------
+# --- 2: fixed strings are legal (static and direct operations) -------
 pic12_head "$WORK/fixed.jal"
 cat >> "$WORK/fixed.jal" << 'EOF'
-const string tag[4] = "ab"
+var string*4 s = "abc"
+var string*4 tags[2] = {"one","two"}
+const string*3 tag = "abc"
+var byte b
+b = COUNT(s)
+b = s[1]
+b = tags[0][1]
 forever loop
 end loop
 EOF
-expect_gate "const string[N] on 12f508" "$WORK/fixed.jal"
+expect_clean "fixed STRING*N declaration/initialiser on 12f508" "$WORK/fixed.jal"
 
-# --- 3: a string comparison is refused ------------------------------
-pic12_head "$WORK/rel.jal"
-cat >> "$WORK/rel.jal" << 'EOF'
-var byte b
-b = 0
-if "ab" == "ab" then
-  b = 1
+pic12_509_head "$WORK/ops.jal"
+cat >> "$WORK/ops.jal" << 'EOF'
+var string*4 s = "a" & "bc"
+var string*4 t = "xyz"
+var string*4 arr[2] = {"one","two"}
+const string*3 c = "o" & "ne"
+const string*3 ca[2] = {"abc","def"}
+var volatile byte r = 0
+s = c
+s = t
+s = "def"
+s = "one"
+arr[0] = "abc"
+arr[1] = c
+if (s == "xyz") & (arr[0] == "abc") & (arr[1] == "one") & (s != c) then
+   r = 1
+end if
+if s == t then
+   r = r + 2
+end if
+if s != arr[1] then
+   r = r + 4
+end if
+s = "a" & "bc"
+s = "abc" & "def"
+s = 5
+if s == "5" then
+   r = r + 8
+end if
+s = ca[1]
+if s == "def" then
+   r = r + 16
+end if
+if c == "one" then
+   r = r + 32
+end if
+s = 5 & "a"
+if s == "5a" then
+   r = r + 64
 end if
 forever loop
-  b = b + 1
 end loop
 EOF
-expect_gate "string relation on 12f508" "$WORK/rel.jal"
+expect_clean "direct fixed-string operations on 12f509" "$WORK/ops.jal"
+
+pic12_509_head "$WORK/formals.jal"
+cat >> "$WORK/formals.jal" << 'EOF'
+var string*4 s = "abc"
+var volatile byte r = 0
+procedure p(string*4 in out a) is
+   a = "xyz"
+   if a == "xyz" then
+      r = 1
+   end if
+end procedure
+procedure q(string*4 in a) is
+   if a == "abc" then
+      r = r + 4
+   end if
+end procedure
+p(s)
+if s == "xyz" then
+   r = r + 2
+end if
+q("abc")
+if s == "xyz" then
+   r = r + 8
+end if
+forever loop
+end loop
+EOF
+expect_clean "fixed-string formals and literal actuals on 12f509" "$WORK/formals.jal"
+
+pic12_509_head "$WORK/runidx.jal"
+cat >> "$WORK/runidx.jal" << 'EOF'
+var string*4 s = "abc"
+var string*4 arr[2] = {"one","two"}
+const string*3 c = "one"
+var volatile byte i = 1
+var volatile byte b = 0
+var byte j
+var bit flag
+for 4 using j loop
+   b = b + s[j]
+end loop
+b = arr[1][i]
+b = c[i]
+s[i] = byte("x")
+b = s[word(i)]
+flag = true
+b = s[flag]
+s[flag] = byte("y")
+forever loop
+end loop
+EOF
+expect_clean "runtime fixed-string character indexing on 12f509" "$WORK/runidx.jal"
+
+# demo_lib precedes jallib in $INC, so this exercises the demo_lib byref form
+# of print_string with a fixed-string actual.
+pic12_509_head "$WORK/printstr.jal"
+cat >> "$WORK/printstr.jal" << 'EOF'
+include print
+var volatile byte dev = 0
+print_string(dev, "abc")
+forever loop
+end loop
+EOF
+expect_clean "fixed-string print_string (byref signature) on 12f509" "$WORK/printstr.jal"
+
+pic12_head "$WORK/readopen.jal"
+cat >> "$WORK/readopen.jal" << 'EOF'
+var string*4 s = "abc"
+var volatile byte r = 0
+procedure p(byte in x[]) is
+   r = x[1]
+end procedure
+p(s)
+forever loop
+end loop
+EOF
+expect_clean "read-only open-array formal with a fixed string on 12f508" "$WORK/readopen.jal"
+
+# --- 3: operations that still need indirect addressing --------------
+pic12_head "$WORK/index.jal"
+cat >> "$WORK/index.jal" << 'EOF'
+var string*4 arr[2] = {"abc","def"}
+var volatile byte i = 1
+var volatile byte b = 0
+b = arr[i][0]
+forever loop
+end loop
+EOF
+expect_gate "runtime string-array element index on 12f508" "$WORK/index.jal" "$MSG_BACKEND"
+
+pic12_head "$WORK/constindex.jal"
+cat >> "$WORK/constindex.jal" << 'EOF'
+const string*3 c = "abc"
+var volatile byte i = 1
+c[i] = byte("x")
+forever loop
+end loop
+EOF
+expect_gate "const fixed-string character write on 12f508" "$WORK/constindex.jal" "cannot assign to a const fixed string"
+
+pic12_head "$WORK/openarray.jal"
+cat >> "$WORK/openarray.jal" << 'EOF'
+var byte arr[4] = {1,2,3,4}
+var volatile byte r = 0
+procedure p(byte in x[]) is
+   r = x[1]
+end procedure
+p(arr)
+forever loop
+end loop
+EOF
+expect_gate "plain byte-array actual to an open-array formal on 12f508" "$WORK/openarray.jal" "$MSG_BACKEND"
+
+pic12_head "$WORK/openarrayout.jal"
+cat >> "$WORK/openarrayout.jal" << 'EOF'
+var string*3 s = "abc"
+procedure p(byte in out str[], byte in pos) is
+   str[pos] = 1
+end procedure
+p(s, 1)
+forever loop
+end loop
+EOF
+expect_gate "fixed string to writable open-array formal on 12f508" "$WORK/openarrayout.jal" "writes through it would corrupt the string"
+
+pic12_head "$WORK/concat.jal"
+cat >> "$WORK/concat.jal" << 'EOF'
+var string*4 s = "abc"
+var string*4 t = "xyz"
+s = t & "q"
+forever loop
+end loop
+EOF
+expect_gate "runtime-length concatenation on 12f508" "$WORK/concat.jal" "$MSG_OP"
+
+pic12_head "$WORK/numeric.jal"
+cat >> "$WORK/numeric.jal" << 'EOF'
+var byte n = 5
+var string*4 s = "abc"
+s = n
+forever loop
+end loop
+EOF
+expect_gate "runtime numeric conversion on 12f508" "$WORK/numeric.jal" "$MSG_OP"
+
+pic12_head "$WORK/runidxsrc.jal"
+cat >> "$WORK/runidxsrc.jal" << 'EOF'
+var string*4 arr[2] = {"abc","def"}
+var volatile byte i = 1
+var string*4 s = "abc"
+s = arr[i]
+forever loop
+end loop
+EOF
+expect_gate "runtime-indexed fixed-string source on 12f508" "$WORK/runidxsrc.jal" "$MSG_OP"
+
+pic12_head "$WORK/relchain.jal"
+cat >> "$WORK/relchain.jal" << 'EOF'
+var string*4 s = "abc"
+var string*4 t = "abc"
+var byte b = 0
+if s == t & "x" then
+   b = 1
+end if
+forever loop
+end loop
+EOF
+expect_gate "runtime-length comparison operand on 12f508" "$WORK/relchain.jal" "$MSG_OP"
 
 # --- 4: including the strings library is refused --------------------
 pic12_head "$WORK/lib.jal"

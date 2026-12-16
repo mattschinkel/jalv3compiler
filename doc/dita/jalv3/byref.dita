@@ -205,7 +205,7 @@ out = _is_word(0x1234)   ; 1, folded (literal)</codeblock>
             </row>
             <row>
               <entry><codeph>_is_string(a)</codeph></entry>
-              <entry>a dynamic string, a fixed <codeph>STRING[N]</codeph>, or a pointer to a string</entry>
+              <entry>a dynamic string, a fixed <codeph>STRING*N</codeph>, or a pointer to a string</entry>
             </row>
             <row>
               <entry><codeph>_is_array(a)</codeph></entry>
@@ -281,7 +281,7 @@ out = _is_word(0x1234)   ; 1, folded (literal)</codeblock>
 
       <p>A fixed <codeph>const byte[] = "..."</codeph> is an array, so it
       tests <codeph>_is_array(a)</codeph>, not <codeph>_is_string(a)</codeph>;
-      a dynamic string, a fixed <codeph>STRING[N]</codeph> and a pointer-to-string
+      a dynamic string, a fixed <codeph>STRING*N</codeph> and a pointer-to-string
       test <codeph>_is_string(a)</codeph>. When the procedure is re-flavored by
       <codeph>pragma byref_clone</codeph>, its formal is a string: inside that
       clone <codeph>_is_string(a)</codeph> is statically true and every other

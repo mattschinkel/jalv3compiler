@@ -1206,7 +1206,6 @@ demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:fsr:
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,1,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,12,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,4,0,0,0,0,0,0,0,0,0
-demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,6,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,7,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:led_off:assign:dst,x,0,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:led_off:assign:runtime_src,off,1,0,0,0,0,0,0,0,0,0
@@ -1227,7 +1226,6 @@ demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:plan
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,0,2,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,11,2,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,3,2,0,0,0,0,0,0,0,0
-demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,5,2,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,6,2,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:-:plan_get,table_ptr,0,0,0,0,0,0,0,0,1,1
 demo_sample/16f18857_pointers_2.jal,1,demo_sample/16f18857_pointers_2.jal:proc_c:assign:dst,_str_count,0,0,0,0,0,0,0,0,0,0
@@ -1546,7 +1544,6 @@ demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:fsr
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,12,0,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,3,0,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,4,0,0,1,1,0,0,1,0,0
-demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,5,0,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,6,0,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,7,0,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:led_off:assign:dst,x,0,0,0,0,0,0,0,0,0,0
@@ -1568,7 +1565,6 @@ demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:pla
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,0,3,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,11,3,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,3,3,0,1,1,0,0,1,0,0
-demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,5,3,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,6,3,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:-:plan_get,table_ptr,0,0,0,0,0,0,0,0,1,1
 demo_sample/16f18857_pointers_2.jal,20,demo_sample/16f18857_pointers_2.jal:proc_c:assign:dst,_str_count,0,0,0,0,0,0,0,0,0,0
@@ -1874,7 +1870,6 @@ demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:fsr
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,1,0,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,12,0,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,4,0,0,1,1,0,0,1,0,0
-demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,6,0,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:fsr:dynamic,_string_heap,7,0,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:led_off:assign:dst,x,0,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:led_off:assign:runtime_src,off,1,0,0,0,0,0,0,0,0,0
@@ -1895,7 +1890,6 @@ demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:pla
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,0,3,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,11,3,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,3,3,0,1,1,0,0,1,0,0
-demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,5,3,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,6,3,0,1,1,0,0,1,0,0
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:-:plan_get,table_ptr,0,0,0,0,0,0,0,0,1,1
 demo_sample/16f18857_pointers_2.jal,22,demo_sample/16f18857_pointers_2.jal:proc_c:assign:dst,_str_count,0,0,0,0,0,0,0,0,0,0
@@ -2201,7 +2195,6 @@ demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:fsr:
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,1,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,12,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,4,0,0,0,0,0,0,0,0,0
-demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,6,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:fsr:walk,_string_heap,7,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:led_off:assign:dst,x,0,0,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:led_off:assign:runtime_src,off,1,0,0,0,0,0,0,0,0,0
@@ -2222,7 +2215,6 @@ demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:plan
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,0,2,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,11,2,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,3,2,0,0,0,0,0,0,0,0
-demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,5,2,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:plan_get,_string_heap,6,2,0,0,0,0,0,0,0,0
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:-:plan_get,table_ptr,0,0,0,0,0,0,0,0,1,1
 demo_sample/16f18857_pointers_2.jal,3,demo_sample/16f18857_pointers_2.jal:proc_c:assign:dst,_str_count,0,0,0,0,0,0,0,0,0,0

@@ -45,10 +45,10 @@ pin_A0_direction = OUTPUT
 
 include regression
 
-var string[8] gsrc = "00"
-var string[8] dst1
-var string[8] dst2
-var string[8] dst3 = "00"
+var string*8 gsrc = "00"
+var string*8 dst1
+var string*8 dst2
+var string*8 dst3 = "00"
 var volatile byte p1_0 = 0
 var volatile byte p1_1 = 0
 var volatile byte p1_2 = 0

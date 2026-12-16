@@ -45,6 +45,22 @@ typedef struct jal_string_grow_ent_ {
   variable_t         var;
 } jal_string_grow_ent_t;
 
+/* ragged constant string arrays (`const string names = {"abc","defg"}`):
+ * each element has its own exact-capacity constant string and the element
+ * index must be a compile-time constant.  The element variables are owned
+ * by the pfile, which closes before this state is reset, so the reset only
+ * frees the table, never the variables. */
+typedef struct jal_string_ragged_ent_ {
+  variable_t      var;
+  variable_t      blob;
+  variable_t      table;
+  variable_t     *elems;
+  size_t         *offs;
+  size_t          ct;
+  size_t          entry_sz;
+  variable_def_t  view_def;
+} jal_string_ragged_ent_t;
+
 typedef struct jal_string_state_ {
   unsigned            silent_truncate_nest;
   boolean_t           silent_had_truncate;
@@ -62,9 +78,12 @@ typedef struct jal_string_state_ {
   boolean_t           core_checked;   /* `target_cpu' examined for this
                                        * compile */
   boolean_t           core_is_12bit;  /* target is a 12-bit core */
-  boolean_t           core_reported;  /* strings-not-supported diagnostic
-                                       * already issued (see
+  boolean_t           core_reported;  /* dynamic-strings-not-supported
+                                       * diagnostic already issued (see
                                        * jal_string_core_gate) */
+  boolean_t           core_op_reported; /* run-time-operation diagnostic
+                                         * already issued (see
+                                         * jal_string_core_op_gate) */
   unsigned            dec_no_shared;
   /* ALIAS-AWARE REALLOCATION TAINT (docs/fixes/2026/fix_string_arg_view.md): one
    * entry per (procedure, string variable it may grow); VARIABLE_NONE
@@ -82,6 +101,9 @@ typedef struct jal_string_state_ {
   jal_string_grow_ent_t *formal_store;
   size_t               formal_store_used;
   size_t               formal_store_alloc;
+  jal_string_ragged_ent_t *ragged;
+  size_t               ragged_used;
+  size_t               ragged_alloc;
 } jal_string_state_t;
 
 static jal_string_state_t jal_string_state;
@@ -89,9 +111,33 @@ static jal_string_state_t jal_string_state;
 /* TEARDOWN between compiles: frees the heap-use table and zeroes. */
 void jal_string_state_reset(void)
 {
+  size_t ii;
+
+  for (ii = 0; ii < jal_string_state.ragged_used; ii++) {
+    FREE(jal_string_state.ragged[ii].elems);
+    FREE(jal_string_state.ragged[ii].offs);
+  }
+  free(jal_string_state.ragged);
   free(jal_string_state.heap_use);
   free(jal_string_state.formal_store);
   memset(&jal_string_state, 0, sizeof(jal_string_state));
+}
+
+/* the target_cpu 12-bit flag, examined once per compile */
+boolean_t jal_string_core_is_12bit(pfile_t *pf)
+{
+  if (!jal_string_state.core_checked) {
+    value_t cpu;
+
+    jal_string_state.core_checked = BOOLEAN_TRUE;
+    cpu = pfile_value_find(pf, PFILE_LOG_NONE, "target_cpu");
+    if (VALUE_NONE != cpu) {
+      jal_string_state.core_is_12bit =
+        (PIC_TARGET_CPU_12BIT == (pic_target_cpu_t) value_const_get(cpu));
+      value_release(cpu);
+    }
+  }
+  return jal_string_state.core_is_12bit;
 }
 
 /*
@@ -113,24 +159,185 @@ void jal_string_state_reset(void)
  * PARAMETERS
  *   pf : pfile (the target must already have been included)
  */
+
+/* the dynamic (heap) string type and its runtime need indirect addressing */
 void jal_string_core_gate(pfile_t *pf)
 {
-  if (!jal_string_state.core_checked) {
-    value_t cpu;
-
-    jal_string_state.core_checked = BOOLEAN_TRUE;
-    cpu = pfile_value_find(pf, PFILE_LOG_NONE, "target_cpu");
-    if (VALUE_NONE != cpu) {
-      jal_string_state.core_is_12bit =
-        (PIC_TARGET_CPU_12BIT == (pic_target_cpu_t) value_const_get(cpu));
-      value_release(cpu);
-    }
-  }
-  if (jal_string_state.core_is_12bit && !jal_string_state.core_reported) {
+  if (jal_string_core_is_12bit(pf) && !jal_string_state.core_reported) {
     jal_string_state.core_reported = BOOLEAN_TRUE;
     pfile_log(pf, PFILE_LOG_ERR,
-        "strings are not supported on the 12-bit core");
+        "dynamic strings are not supported on the 12-bit core; "
+        "use a fixed STRING*N");
   }
+}
+
+/* a run-time string operation (fixed or dynamic) needs indirect addressing
+ * or the const table, neither of which the 12-bit core has */
+void jal_string_core_op_gate(pfile_t *pf)
+{
+  if (jal_string_core_is_12bit(pf) && !jal_string_state.core_op_reported) {
+    jal_string_state.core_op_reported = BOOLEAN_TRUE;
+    pfile_log(pf, PFILE_LOG_ERR,
+        "12-bit core: this string operation needs indirect addressing "
+        "(a runtime element index, pointer/open-array formal, "
+        "runtime-length concatenation or numeric conversion); direct "
+        "fixed strings support assignment, comparison, runtime character "
+        "indexing and constant chains");
+  }
+}
+
+/* TRUE when a value is a ragged constant string array */
+boolean_t jal_string_ragged_array_p(value_t val)
+{
+  variable_def_t def;
+
+  if (!val || !value_is_array(val)) {
+    return BOOLEAN_FALSE;
+  }
+  def = value_def_get(val);
+  return def && variable_def_flag_test(def,
+      VARIABLE_DEF_FLAG_STRING_RAGGED);
+}
+
+/* record the packed blob, the const offset table, the per-element exact
+ * strings and the max-capacity view def of a ragged constant array */
+void jal_string_ragged_register(pfile_t *pf, variable_t var,
+    const jal_string_ragged_info_t *info)
+{
+  jal_string_ragged_ent_t *nv;
+  size_t                   nalloc;
+
+  if (!info) {
+    return;
+  }
+  if (!var || !info->elems || !info->offs || !info->ct) {
+    FREE(info->elems);
+    FREE(info->offs);
+    return;
+  }
+  if (jal_string_state.ragged_used == jal_string_state.ragged_alloc) {
+    nalloc = jal_string_state.ragged_alloc
+      ? (jal_string_state.ragged_alloc * 2U) : 8U;
+    nv = realloc(jal_string_state.ragged, nalloc * sizeof(*nv));
+    if (!nv) {
+      pfile_log_syserr(pf, ENOMEM);
+      FREE(info->elems);
+      FREE(info->offs);
+      return;
+    }
+    jal_string_state.ragged = nv;
+    jal_string_state.ragged_alloc = nalloc;
+  }
+  jal_string_state.ragged[jal_string_state.ragged_used].var = var;
+  jal_string_state.ragged[jal_string_state.ragged_used].blob = info->blob;
+  jal_string_state.ragged[jal_string_state.ragged_used].table = info->table;
+  jal_string_state.ragged[jal_string_state.ragged_used].elems = info->elems;
+  jal_string_state.ragged[jal_string_state.ragged_used].offs = info->offs;
+  jal_string_state.ragged[jal_string_state.ragged_used].ct = info->ct;
+  jal_string_state.ragged[jal_string_state.ragged_used].entry_sz =
+    info->entry_sz;
+  jal_string_state.ragged[jal_string_state.ragged_used].view_def =
+    info->view_def;
+  jal_string_state.ragged_used++;
+}
+
+/* runtime-indexed element: read the offset table, then point a max-capacity
+ * view into the packed blob; its text length comes from the terminating NUL */
+static value_t jal_string_ragged_view_runtime(pfile_t *pf,
+    jal_string_ragged_ent_t *entry, value_t index)
+{
+  value_t tbl;
+  value_t idx;
+  value_t view;
+
+  jal_string_core_op_gate(pf);
+  tbl = value_alloc(entry->table);
+  if (!tbl) {
+    return VALUE_NONE;
+  }
+  variable_use_ct_bump(entry->table, CTR_BUMP_INCR);
+  value_dereference(tbl);
+  if (1U == entry->entry_sz) {
+    idx = value_clone(index);
+  } else {
+    value_t         szv;
+    variable_def_t  odef;
+    variable_const_t moff;
+    variable_sz_t   needs;
+
+    idx = VALUE_NONE;
+    odef = VARIABLE_DEF_NONE;
+    if (entry->ct > 1U) {
+      moff = (variable_const_t) (entry->ct - 1U)
+        * (variable_const_t) entry->entry_sz;
+      if (moff > 255U) {
+        needs = (moff > 0xFFFFFFFFUL) ? 8
+          : ((moff > 0xFFFFUL) ? 4 : 2);
+        if (needs > variable_def_sz_get(value_def_get(index))) {
+          odef = variable_def_alloc(0, VARIABLE_DEF_TYPE_INTEGER,
+              VARIABLE_DEF_FLAG_NONE, needs);
+        }
+      }
+    }
+    szv = pfile_constant_get(pf, (variable_const_t) entry->entry_sz, odef);
+    if (szv) {
+      pfile_cmd_op_add(pf, OPERATOR_MUL, &idx, index, szv);
+      value_release(szv);
+    }
+  }
+  if (!idx) {
+    value_release(tbl);
+    return VALUE_NONE;
+  }
+  jal_val_baseofs_add(pf, tbl, idx);
+  value_release(idx);
+  view = value_alloc(entry->blob);
+  if (!view) {
+    value_release(tbl);
+    return VALUE_NONE;
+  }
+  variable_use_ct_bump(entry->blob, CTR_BUMP_INCR);
+  value_def_set(view, entry->view_def);
+  value_baseofs_set(view, tbl);
+  value_flag_set(view, VALUE_FLAG_STRING_RAGGED_VIEW);
+  value_release(tbl);
+  return view;
+}
+
+/* resolve one element of a ragged constant string array: a constant index
+ * keeps its exact capacity, a runtime index reads the const offset table
+ * and yields a runtime-length view into the packed blob */
+value_t jal_string_ragged_element_get(pfile_t *pf, value_t val,
+    value_t index)
+{
+  variable_t var;
+  size_t     ii;
+
+  if (!jal_string_ragged_array_p(val)) {
+    return VALUE_NONE;
+  }
+  var = value_variable_get(val);
+  for (ii = 0; ii < jal_string_state.ragged_used; ii++) {
+    jal_string_ragged_ent_t *entry;
+
+    entry = &jal_string_state.ragged[ii];
+    if (entry->var == var) {
+      if (value_is_const(index)) {
+        size_t n;
+
+        n = (size_t) value_const_get(index);
+        if (n >= entry->ct) {
+          pfile_log(pf, PFILE_LOG_ERR, "subscript out of range");
+          return VALUE_NONE;
+        }
+        return value_alloc(entry->elems[n]);
+      }
+      return jal_string_ragged_view_runtime(pf, entry, index);
+    }
+  }
+  pfile_log(pf, PFILE_LOG_ERR,
+      "constant string array: cannot resolve the element");
+  return VALUE_NONE;
 }
 
 
@@ -549,13 +756,15 @@ static variable_sz_t jal_string_header_size_get(pfile_t *pf)
  * the initializer's array-init path sizes it from the literal exactly
  * like `const byte x[] = "..."`, and every const-string consumer
  * (COUNT fold, [i], ==, chains, const-table marshalling) treats it like
- * the already-working sized form `const string[N]`. */
+ * the already-working sized form `const string*N`. */
 variable_def_t jal_string_const_def_alloc(pfile_t *pf)
 {
   variable_def_t byte_def;
   variable_def_t arr_def;
 
-  jal_string_core_gate(pf);
+  UNUSED(pf);
+  /* a constant string is a fixed compile-time array: usable on the
+   * 12-bit core as long as no run-time string operation is requested */
   byte_def = jal_string_byte_def_alloc(VARIABLE_DEF_FLAG_NONE);
   arr_def = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY,
       VARIABLE_DEF_FLAG_STRING, 0);
@@ -847,7 +1056,8 @@ static value_t jal_string_add_const(pfile_t *pf, value_t val,
   return r;
 }
 
-static value_t jal_string_array_elem_get(value_t arr, value_t ofs)
+static value_t jal_string_array_elem_get(pfile_t *pf, value_t arr,
+    value_t ofs)
 {
   value_t elem;
 
@@ -860,7 +1070,10 @@ static value_t jal_string_array_elem_get(value_t arr, value_t ofs)
   }
   elem = value_clone(arr);
   if (elem) {
-    value_baseofs_set(elem, ofs);
+    /* add to any offset the value already carries (an element of an array
+     * of strings is itself an array, and its field/byte access must stay
+     * inside that element) */
+    jal_val_baseofs_add(pf, elem, ofs);
     value_dereference(elem);
   }
   return elem;
@@ -877,7 +1090,7 @@ static value_t jal_string_heap_elem_get(pfile_t *pf, value_t ofs)
   value_t elem;
 
   heap = jal_string_named_value_get(pf, _STRING_HEAP_NAME);
-  elem = heap ? jal_string_array_elem_get(heap, ofs) : VALUE_NONE;
+  elem = heap ? jal_string_array_elem_get(pf, heap, ofs) : VALUE_NONE;
   value_release(heap);
   return elem;
 }
@@ -886,7 +1099,7 @@ static value_t jal_string_index_byte_lvalue_get(pfile_t *pf, value_t base,
     value_t ofs)
 {
   UNUSED(pf);
-  return jal_string_array_elem_get(base, ofs);
+  return jal_string_array_elem_get(pf, base, ofs);
 }
 
 static value_t jal_string_index_load_emit(pfile_t *pf, value_t base,
@@ -1080,7 +1293,7 @@ boolean_t jal_string_is_source(value_t val)
 
 /* A `"x"` literal is a const, one-byte STRING array.  In a numeric context
  * it keeps the long-standing char-code meaning, while `const string c =
- * "x"` / `string[1]` still denote strings -- distinguish the lexer's
+ * "x"` / `string*1` still denote strings -- distinguish the lexer's
  * generated `_cstrN` name from a user declaration. */
 boolean_t jal_string_char_literal_is(value_t val)
 {
@@ -1116,8 +1329,8 @@ value_t jal_string_stage_source_cell(pfile_t *pf, value_t src)
   return VALUE_NONE;
 }
 
-/* Stage a CONST string source into a compiler `var string[cap]` cell
- * for a FIXED-string formal (`string[N] in s`) -- the literal's
+/* Stage a CONST string source into a compiler `var string*cap` cell
+ * for a FIXED-string formal (`string*N in s`) -- the literal's
  * char-count def never matches the formal's capacity def (only the
  * exact count==N coincidence ever compiled). The fixed assign
  * zero-pads; a literal longer than the capacity is a clean compile
@@ -1125,6 +1338,10 @@ value_t jal_string_stage_source_cell(pfile_t *pf, value_t src)
  * value or VALUE_NONE. */
 static void jal_string_fixed_assignment_emit(pfile_t *pf, value_t dst,
     value_t src);
+static void jal_string_12bit_fixed_assignment_emit(pfile_t *pf, value_t dst,
+    value_t src);
+static boolean_t jal_string_12bit_direct_fixed_p(value_t val,
+    boolean_t writable);
 
 value_t jal_string_stage_fixed_cell(pfile_t *pf, value_t src,
     variable_sz_t cap)
@@ -1164,13 +1381,19 @@ value_t jal_string_stage_fixed_cell(pfile_t *pf, value_t src,
   val = value_alloc(var);
   variable_release(var);
   if (val) {
-    jal_string_fixed_assignment_emit(pf, val, src);
+    if (jal_string_core_is_12bit(pf)
+        && jal_string_12bit_direct_fixed_p(val, BOOLEAN_TRUE)
+        && jal_string_12bit_direct_fixed_p(src, BOOLEAN_FALSE)) {
+      jal_string_12bit_fixed_assignment_emit(pf, val, src);
+    } else {
+      jal_string_fixed_assignment_emit(pf, val, src);
+    }
   }
   return val;
 }
 
 /*
- * Fixed-capacity string `var string[N]`: a plain byte array whose outer def
+ * Fixed-capacity string `var string*N`: a plain byte array whose outer def
  * carries the STRING flag (no heap handle). Assignment and `&` concatenation
  * on these copy effective text bytes into the destination and zero-fill the
  * remainder; a total longer than N leaves the destination unchanged and
@@ -1187,11 +1410,14 @@ static boolean_t jal_string_global_byte_alloc(pfile_t *pf, const char *name,
 static boolean_t jal_string_global_const_alloc(pfile_t *pf, const char *name,
   variable_const_t init);
 
-static boolean_t jal_string_fixed_runtime_ensure(pfile_t *pf)
+static boolean_t jal_string_fixed_runtime_ensure_impl(pfile_t *pf,
+    boolean_t gate)
 {
   variable_t err;
 
-  jal_string_core_gate(pf);
+  if (gate) {
+    jal_string_core_op_gate(pf);
+  }
   err = pfile_variable_find(pf, PFILE_LOG_NONE, _STRING_ERROR_NAME, 0);
   if (err) {
     variable_release(err);
@@ -1223,9 +1449,97 @@ static boolean_t jal_string_fixed_runtime_ensure(pfile_t *pf)
            _STRING_ERROR_RANGE);
 }
 
+static boolean_t jal_string_fixed_runtime_ensure(pfile_t *pf)
+{
+  return jal_string_fixed_runtime_ensure_impl(pf, BOOLEAN_TRUE);
+}
+
+/* 12-bit direct fixed-string code needs the error cell/constants but must not
+ * take the run-time-string gate: the code it emits uses constant addresses. */
+static boolean_t jal_string_fixed_runtime_ensure_direct(pfile_t *pf)
+{
+  return jal_string_fixed_runtime_ensure_impl(pf, BOOLEAN_FALSE);
+}
+
 boolean_t jal_string_error_cell_ensure(pfile_t *pf)
 {
-  return jal_string_fixed_runtime_ensure(pf);
+  /* The error-hook prologue is not a string operation: allocate its cell
+   * without taking the 12-bit string gate. */
+  return jal_string_fixed_runtime_ensure_impl(pf, BOOLEAN_FALSE);
+}
+
+/* A fixed string value that the 12-bit back end can address with constant
+ * file/ROM operands: no pointer, no indirect flag and a constant base offset.
+ * `writable` additionally rejects const storage. */
+static boolean_t jal_string_12bit_direct_fixed_p(value_t val,
+    boolean_t writable)
+{
+  variable_t var;
+  value_t    baseofs;
+
+  if (!val || !jal_string_is_fixed(val)) {
+    return BOOLEAN_FALSE;
+  }
+  if (jal_string_is_dynamic(val) || jal_string_pointer_is(val)) {
+    return BOOLEAN_FALSE;
+  }
+  if (value_is_pointer(val)
+      || value_flag_test(val, VALUE_FLAG_POINTER)
+      || value_flag_test(val, VALUE_FLAG_INDIRECT)
+      || value_is_indirect(val)) {
+    return BOOLEAN_FALSE;
+  }
+  baseofs = value_baseofs_get(val);
+  if (baseofs && !value_is_const(baseofs)) {
+    return BOOLEAN_FALSE;
+  }
+  var = value_variable_get(val);
+  if (!var || variable_is_pointer(var)
+      || variable_label_get(var) || variable_value_get(var)) {
+    return BOOLEAN_FALSE;
+  }
+  if (writable && (variable_is_const(var) || value_is_const(val))) {
+    return BOOLEAN_FALSE;
+  }
+  return BOOLEAN_TRUE;
+}
+
+/* A direct fixed string that can take a runtime character subscript on the
+ * 12-bit core.  The outer def must be one string array (a byte member), not
+ * an array of strings; baseofs2 must be free for the runtime index. */
+boolean_t jal_string_12bit_fixed_runtime_base_p(pfile_t *pf, value_t val)
+{
+  variable_def_t        def;
+  variable_def_member_t mbr;
+  variable_def_t        elem;
+
+  if (!pf || !val || !jal_string_core_is_12bit(pf)) {
+    return BOOLEAN_FALSE;
+  }
+  if (value_flag_test(val, VALUE_FLAG_STRING_RAGGED_VIEW)) {
+    return BOOLEAN_FALSE;
+  }
+  if (!jal_string_12bit_direct_fixed_p(val, BOOLEAN_FALSE)) {
+    return BOOLEAN_FALSE;
+  }
+  if (VALUE_NONE != value_baseofs2_get(val)) {
+    return BOOLEAN_FALSE;
+  }
+  def = value_def_get(val);
+  if (!def || (VARIABLE_DEF_TYPE_ARRAY != variable_def_type_get(def))) {
+    return BOOLEAN_FALSE;
+  }
+  mbr = variable_def_member_get(def);
+  if (!mbr || variable_def_member_link_get(mbr)) {
+    return BOOLEAN_FALSE;
+  }
+  elem = variable_def_member_def_get(mbr);
+  if (!elem || (VARIABLE_DEF_TYPE_INTEGER != variable_def_type_get(elem))
+      || (1 != variable_def_sz_get(elem))
+      || variable_def_flag_test(elem, VARIABLE_DEF_FLAG_BIT)) {
+    return BOOLEAN_FALSE;
+  }
+  return BOOLEAN_TRUE;
 }
 
 static value_t jal_string_parse_operand(pfile_t *pf);
@@ -1239,6 +1553,10 @@ static value_t jal_string_fixed_cell_get(pfile_t *pf, variable_sz_t cap,
     const char *prefix);
 static void jal_string_fixed_concat_emit(pfile_t *pf, value_t dst,
     value_t *items, size_t item_ct);
+static value_t jal_string_12bit_fixed_text_len_emit(pfile_t *pf,
+    value_t src);
+static value_t jal_string_12bit_relation_emit_dst(pfile_t *pf, value_t dst,
+    value_t left, value_t right, operator_t op);
 static value_t jal_string_number_source_emit(pfile_t *pf, value_t v,
     value_t *len_out);
 value_t jal_string_concat_chain_emit(pfile_t *pf, value_t first);
@@ -1250,6 +1568,12 @@ value_t jal_string_length_value_get(pfile_t *pf, value_t val)
   }
   jal_string_core_gate(pf);
   return jal_string_handle_index_get(pf, val, _STRING_FIELD_LENGTH);
+}
+
+/* COUNT of a constant string is its text, not its zero-padded capacity */
+value_t jal_string_const_text_len_value_get(pfile_t *pf, value_t val)
+{
+  return jal_string_text_len_emit(pf, val);
 }
 
 /* String actual -> open byte-array formal coercion (call arguments).
@@ -1322,6 +1646,57 @@ value_t jal_string_arg_byte_array(pfile_t *pf, value_t src)
     /* nb: a marshalling buffer larger than one RAM bank gets a runtime chunk
      * map from the BACK END (one per formal, created after placement) -- see
      * pic_chunk_desc_store / pic_var_chunk_prepare_emit. */
+  }
+  res = jal_string_to_array_emit(pf, buf, src, VALUE_NONE,
+      BOOLEAN_FALSE);
+  value_release(res);
+  return buf;
+}
+
+/* A ragged runtime view is a const sub-array at a runtime offset: it has no
+ * static lookup table of its own.  An open-array formal therefore needs the
+ * content in RAM: copy the text into a local byte array of the view's
+ * capacity and pass that; the caller passes the runtime text length as the
+ * hidden count. */
+value_t jal_string_ragged_arg_byte_array(pfile_t *pf, value_t src)
+{
+  variable_def_t bdef;
+  variable_def_t adef;
+  value_t        buf;
+  value_t        res;
+  size_t         cap;
+  static unsigned long seq;
+  char           nbuf[32];
+  result_t       rc;
+
+  cap = (size_t) value_ct_get(src);
+  if (0U == cap) {
+    cap = 1U;
+  }
+  bdef = variable_def_alloc(0, VARIABLE_DEF_TYPE_INTEGER,
+      VARIABLE_DEF_FLAG_NONE, 1);
+  adef = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY,
+      VARIABLE_DEF_FLAG_NONE, 0);
+  if (!bdef || !adef) {
+    if (bdef) {
+      variable_def_free(bdef);
+    }
+    if (adef) {
+      variable_def_free(adef);
+    }
+    return VALUE_NONE;
+  }
+  if (RESULT_OK != variable_def_member_add(adef, 0, bdef,
+      (variable_ct_t) cap)) {
+    variable_def_free(bdef);
+    variable_def_free(adef);
+    return VALUE_NONE;
+  }
+  sprintf(nbuf, "_ragarg%lu", seq++);
+  rc = pfile_value_alloc(pf, PFILE_VARIABLE_ALLOC_LOCAL, nbuf, adef, &buf);
+  if (RESULT_OK != rc) {
+    pfile_log_syserr(pf, rc);
+    return VALUE_NONE;
   }
   res = jal_string_to_array_emit(pf, buf, src, VALUE_NONE,
       BOOLEAN_FALSE);
@@ -1568,12 +1943,33 @@ boolean_t jal_string_runtime_ensure(pfile_t *pf)
   return BOOLEAN_TRUE;
 }
 
+/* A runtime-indexed const table read is a lookup value; the branch lowering
+ * does not materialize it, so copy it to a RAM temp before a relation. */
+static value_t jal_string_lookup_temp_get(pfile_t *pf, value_t v)
+{
+  value_t tmp;
+
+  if (!v || !value_is_lookup(v)) {
+    return VALUE_NONE;
+  }
+  tmp = pfile_value_temp_get_from_def(pf, value_def_get(v));
+  if (tmp) {
+    pfile_cmd_op_add_assign(pf, OPERATOR_ASSIGN, &tmp, v);
+  }
+  return tmp;
+}
+
 static void jal_string_branch_if_const_cmp(pfile_t *pf, operator_t op,
     value_t val, variable_const_t n, cmd_branchcond_t cond, label_t lbl)
 {
   value_t c;
   value_t test;
+  value_t ltmp;
 
+  ltmp = jal_string_lookup_temp_get(pf, val);
+  if (ltmp) {
+    val = ltmp;
+  }
   c = jal_string_index_const_get(pf, n);
   /* compiler-generated relation: fold quietly (a heap-size cap vs an
    * index-typed length is provably dead at cap == index max, e.g.) */
@@ -1584,19 +1980,118 @@ static void jal_string_branch_if_const_cmp(pfile_t *pf, operator_t op,
       VALUE_NONE, 0);
   value_release(test);
   value_release(c);
+  if (ltmp) {
+    value_release(ltmp);
+  }
 }
 
 static void jal_string_branch_if_value_cmp(pfile_t *pf, operator_t op,
     value_t a, value_t b, cmd_branchcond_t cond, label_t lbl)
 {
   value_t test;
+  value_t lta;
+  value_t ltb;
 
+  lta = jal_string_lookup_temp_get(pf, a);
+  if (lta) {
+    a = lta;
+  }
+  ltb = jal_string_lookup_temp_get(pf, b);
+  if (ltb) {
+    b = ltb;
+  }
   pfile_relation_warning_hold(pf);
   test = jal_string_binary_emit(pf, op, a, b);
   pfile_relation_warning_release(pf);
   pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, cond, lbl, test,
       VALUE_NONE, 0);
   value_release(test);
+  if (lta) {
+    value_release(lta);
+  }
+  if (ltb) {
+    value_release(ltb);
+  }
+}
+
+/* 12-bit unrolled code reuses one boolean temp for every comparison branch,
+ * so the packed bit pool grows with the number of operations, not with the
+ * string capacity.  (`jal_string_branch_if_value_cmp` allocates a fresh
+ * relation temp per call.) */
+static void jal_string_12bit_branch_if_cmp(pfile_t *pf, operator_t op,
+    value_t a, value_t b, label_t lbl, value_t test)
+{
+  value_t t;
+  value_t lta;
+  value_t ltb;
+  variable_const_t av;
+  variable_const_t bv;
+  boolean_t known;
+  boolean_t truth;
+
+  /* A branch whose operands are both constant must not consume a relation
+   * temp: the p-code optimizer otherwise fuses it with the previous status
+   * producer.  Carry the decision into the branch itself. */
+  if (value_is_const(a) && value_is_const(b)) {
+    av = value_const_get(a);
+    bv = value_const_get(b);
+    known = BOOLEAN_TRUE;
+    truth = BOOLEAN_FALSE;
+    switch (op) {
+      case OPERATOR_EQ:
+        truth = (av == bv) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+        break;
+      case OPERATOR_NE:
+        truth = (av != bv) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+        break;
+      case OPERATOR_LT:
+        truth = (av < bv) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+        break;
+      case OPERATOR_LE:
+        truth = (av <= bv) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+        break;
+      case OPERATOR_GT:
+        truth = (av > bv) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+        break;
+      case OPERATOR_GE:
+        truth = (av >= bv) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+        break;
+      default:
+        known = BOOLEAN_FALSE;
+        break;
+    }
+    if (known) {
+      if (truth) {
+        pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO,
+            CMD_BRANCHCOND_NONE, lbl, VALUE_NONE, VALUE_NONE, 0);
+      }
+      return;
+    }
+  }
+
+  lta = jal_string_lookup_temp_get(pf, a);
+  if (lta) {
+    a = lta;
+  }
+  ltb = jal_string_lookup_temp_get(pf, b);
+  if (ltb) {
+    b = ltb;
+  }
+  t = value_clone(test);
+  if (!t) {
+    pfile_log_syserr(pf, ENOMEM);
+    value_release(lta);
+    value_release(ltb);
+    return;
+  }
+  pfile_relation_warning_hold(pf);
+  pfile_cmd_op_add(pf, op, &t, a, b);
+  pfile_relation_warning_release(pf);
+  pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_TRUE, lbl,
+      t, VALUE_NONE, 0);
+  value_release(t);
+  value_release(lta);
+  value_release(ltb);
 }
 
 static value_t jal_string_source_byte_get(pfile_t *pf, value_t src,
@@ -1629,7 +2124,7 @@ static value_t jal_string_source_byte_get(pfile_t *pf, value_t src,
     src_byte = jal_string_heap_elem_get(pf, src_payload);
     value_release(src_payload);
   } else {
-    src_byte = jal_string_array_elem_get(src, idx);
+    src_byte = jal_string_array_elem_get(pf, src, idx);
   }
   return src_byte;
 }
@@ -1745,14 +2240,38 @@ static value_t jal_string_heap_payload_byte_get(pfile_t *pf, value_t off,
  * effective length reads/writes whatever shares the block, and a write
  * past the block capacity corrupts the next header. */
 
+boolean_t jal_string_fixed_index_p(value_t val)
+{
+  return (val && value_flag_test(val, VALUE_FLAG_STRING_FIXED_INDEX)
+      && (VALUE_NONE != value_baseofs2_get(val))) ? BOOLEAN_TRUE
+    : BOOLEAN_FALSE;
+}
+
 boolean_t jal_string_subscript_value_is(value_t val)
 {
   variable_t var;
 
-  if (!val || (VALUE_NONE == value_baseofs_get(val))) {
+  if (!val) {
+    return BOOLEAN_FALSE;
+  }
+  if (jal_string_fixed_index_p(val)) {
+    return BOOLEAN_TRUE;
+  }
+  if ((VALUE_NONE != value_baseofs2_get(val))
+      && jal_string_is_dynamic(val)) {
+    return BOOLEAN_TRUE;
+  }
+  if (VALUE_NONE == value_baseofs_get(val)) {
     return BOOLEAN_FALSE;
   }
   var = value_variable_get(val);
+  if (var && (VARIABLE_NONE != var)
+      && variable_def_flag_test(variable_def_get(var),
+           VARIABLE_DEF_FLAG_OPENARRAY)) {
+    /* an open-array formal of strings: `a[i]` is the element (a handle),
+     * not a character subscript of a pointer string */
+    return BOOLEAN_FALSE;
+  }
   if (var && (VARIABLE_NONE != var)
       && variable_def_flag_test(variable_def_get(var),
            VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
@@ -1777,14 +2296,24 @@ static boolean_t jal_string_subscript_split(pfile_t *pf, value_t elem,
     return BOOLEAN_FALSE;
   }
   base = value_clone(elem);
-  idx  = value_clone(value_baseofs_get(elem));
-  if (!base || !idx) {
-    value_release(base);
-    value_release(idx);
+  if (!base) {
     return BOOLEAN_FALSE;
   }
-  value_baseofs_set(base, VALUE_NONE);
-  value_def_set(base, variable_def_get(var));
+  value_flag_clr(base, VALUE_FLAG_STRING_FIXED_INDEX);
+  if (VALUE_NONE != value_baseofs2_get(elem)) {
+    /* heap-string character subscript: baseofs2 carries the character
+     * index, baseofs (if any) is the element offset of the handle */
+    idx = value_clone(value_baseofs2_get(elem));
+    value_baseofs2_set(base, VALUE_NONE);
+  } else {
+    idx = value_clone(value_baseofs_get(elem));
+    value_baseofs_set(base, VALUE_NONE);
+    value_def_set(base, variable_def_get(var));
+  }
+  if (!idx) {
+    value_release(base);
+    return BOOLEAN_FALSE;
+  }
   value_lock(idx);
   *pbase = base;
   *pidx  = idx;
@@ -2250,6 +2779,9 @@ value_t jal_string_subscript_read_emit(pfile_t *pf, value_t elem)
   value_t off;
   value_t byte;
 
+  if (jal_string_fixed_index_p(elem)) {
+    return jal_string_12bit_fixed_index_read_emit(pf, elem);
+  }
   if (!jal_string_runtime_ensure(pf)
       || !jal_string_subscript_split(pf, elem, &base, &idx)) {
     return VALUE_NONE;
@@ -2321,6 +2853,9 @@ boolean_t jal_string_subscript_write_emit(pfile_t *pf, value_t dst,
       || value_is_bit(src)
       || (value_is_string(src) && !value_is_const(src))) {
     return BOOLEAN_FALSE;
+  }
+  if (jal_string_fixed_index_p(dst)) {
+    return jal_string_12bit_fixed_index_write_emit(pf, dst, src);
   }
   jal_string_note_realloc_dst(pf, dst);
   if (!jal_string_runtime_ensure(pf)
@@ -2625,7 +3160,7 @@ static void jal_string_copy_to_array_emit(pfile_t *pf, value_t dst,
   pfile_cmd_label_add(pf, loop_lbl);
   jal_string_branch_if_value_cmp(pf, OPERATOR_GE, idx, len,
       CMD_BRANCHCOND_TRUE, done_lbl);
-  dst_byte = jal_string_array_elem_get(dst, idx);
+  dst_byte = jal_string_array_elem_get(pf, dst, idx);
   src_byte = jal_string_source_byte_get(pf, src, idx);
   jal_string_assign_value(pf, dst_byte, src_byte);
   pfile_cmd_op_add(pf, OPERATOR_ADD, &idx, idx, one);
@@ -3215,21 +3750,31 @@ static void jal_string_allocate_emit(pfile_t *pf, value_t dst, value_t len,
 
 /* Text length of a compile-time string source: the index of the first zero
  * byte within its array count.  A literal is tight (count == text length),
- * but a declared `const string[N]` is zero padded, and the padding is not
- * text.  No data (a synthesized value) falls back to the count. */
+ * and a constant is too, but a fixed-capacity variable (`var string*N`) is
+ * zero padded, and the padding is not text.  No data (a synthesized value)
+ * falls back to the count. */
 static variable_ct_t jal_string_const_text_len_get(value_t src)
 {
   variable_t      var;
   const unsigned char *data;
   variable_ct_t   ct;
   variable_ct_t   ii;
+  size_t          ofs;
 
-  ct = value_ct_get(src);
+  ct  = value_ct_get(src);
+  ofs = 0;
+  if (value_baseofs_get(src)) {
+    if (!value_is_const(value_baseofs_get(src))) {
+      return ct;
+    }
+    ofs = (size_t) value_const_get(value_baseofs_get(src));
+  }
   var = value_variable_get(src);
   data = var ? (const unsigned char *) variable_data_get(var) : 0;
   if (!data) {
     return ct;
   }
+  data += ofs;
   for (ii = 0; ii < ct; ii++) {
     if (0 == data[ii]) {
       return ii;
@@ -3258,6 +3803,597 @@ static value_t jal_string_source_length_snapshot_get(pfile_t *pf, value_t src)
   return snap;
 }
 
+/* One byte of a direct fixed string: the constant zero when the position is
+ * past the capacity.  The caller owns the returned value. */
+static value_t jal_string_12bit_direct_byte_get(pfile_t *pf, value_t src,
+    size_t pos)
+{
+  value_t idx;
+  value_t byte;
+
+  if (pos >= (size_t) value_ct_get(src)) {
+    return jal_string_const_get(pf, 0);
+  }
+  idx = jal_string_const_get(pf, (variable_const_t) pos);
+  byte = jal_string_array_elem_get(pf, src, idx);
+  value_release(idx);
+  return byte;
+}
+
+/* A byte-sized constant (so compiler-internal byte stores do not trip the
+ * user-facing "assignment to smaller type" warning). */
+static value_t jal_string_byte_const_get(pfile_t *pf, variable_const_t n)
+{
+  variable_def_t bdef;
+
+  bdef = jal_string_byte_def_alloc(VARIABLE_DEF_FLAG_CONST);
+  if (!bdef) {
+    pfile_log_syserr(pf, ENOMEM);
+    return VALUE_NONE;
+  }
+  return pfile_constant_get(pf, n, bdef);
+}
+
+/* A byte temp for the runtime index dispatch (the result, or a widened bit
+ * index). */
+static value_t jal_string_byte_temp_get(pfile_t *pf)
+{
+  variable_def_t bdef;
+
+  bdef = jal_string_byte_def_alloc(VARIABLE_DEF_FLAG_NONE);
+  if (!bdef) {
+    pfile_log_syserr(pf, ENOMEM);
+    return VALUE_NONE;
+  }
+  return pfile_value_temp_get_from_def(pf, bdef);
+}
+
+/* A dispatch-position constant sized to the runtime index itself.  Comparing
+ * a byte index with a wider constant trips the p-code truncation warning (and
+ * is wrong for positions the index cannot represent), so the constant follows
+ * the index width. */
+static value_t jal_string_fixed_index_const_get(pfile_t *pf,
+    variable_sz_t sz, variable_const_t n)
+{
+  variable_def_t def;
+
+  def = variable_def_alloc(0, VARIABLE_DEF_TYPE_INTEGER,
+      VARIABLE_DEF_FLAG_CONST, sz);
+  if (!def) {
+    pfile_log_syserr(pf, ENOMEM);
+    return VALUE_NONE;
+  }
+  return pfile_constant_get(pf, n, def);
+}
+
+/* 12-bit runtime character read of a direct fixed string.  Every position is
+ * a constant-address load; the runtime index selects one by a branch chain.
+ * An index outside the capacity is guarded (result 0, _string_error range). */
+value_t jal_string_12bit_fixed_index_read_emit(pfile_t *pf, value_t elem)
+{
+  value_t          base;
+  value_t          idx;
+  value_t          result;
+  value_t          zero;
+  value_t          test;
+  value_t          pos;
+  value_t          src;
+  variable_def_t   bdef;
+  variable_const_t cap;
+  variable_sz_t    idx_sz;
+  size_t           ct;
+  size_t           ii;
+  label_t          done_lbl;
+  label_t         *found;
+
+  base = VALUE_NONE;
+  idx = VALUE_NONE;
+  result = VALUE_NONE;
+  zero = VALUE_NONE;
+  test = VALUE_NONE;
+  pos = VALUE_NONE;
+  src = VALUE_NONE;
+  found = 0;
+  done_lbl = LABEL_NONE;
+  if (!jal_string_fixed_index_p(elem)
+      || !jal_string_subscript_split(pf, elem, &base, &idx)) {
+    value_release(base);
+    value_release(idx);
+    return VALUE_NONE;
+  }
+  if (!jal_string_12bit_fixed_runtime_base_p(pf, base)
+      || value_is_float(idx)
+      || !jal_string_fixed_runtime_ensure_direct(pf)) {
+    value_release(idx);
+    value_release(base);
+    return VALUE_NONE;
+  }
+  if (value_is_bit(idx)) {
+    value_t byte_idx;
+
+    byte_idx = jal_string_byte_temp_get(pf);
+    if (!byte_idx) {
+      value_release(idx);
+      value_release(base);
+      return VALUE_NONE;
+    }
+    jal_string_assign_value(pf, byte_idx, idx);
+    value_release(idx);
+    idx = byte_idx;
+    idx_sz = 1;
+  } else {
+    idx_sz = value_sz_get(idx);
+    if ((idx_sz < 1) || (idx_sz > 2)) {
+      value_release(idx);
+      value_release(base);
+      return VALUE_NONE;
+    }
+  }
+  bdef = jal_string_byte_def_alloc(VARIABLE_DEF_FLAG_NONE);
+  result = bdef ? pfile_value_temp_get_from_def(pf, bdef) : VALUE_NONE;
+  if (!result) {
+    value_release(idx);
+    value_release(base);
+    return VALUE_NONE;
+  }
+  zero = jal_string_byte_const_get(pf, 0);
+  if (zero) {
+    jal_string_assign_value(pf, result, zero);
+  }
+  cap = (variable_const_t) value_ct_get(base);
+  ct = (size_t) cap;
+  if ((1 == idx_sz) && (ct > 256U)) {
+    ct = 256U;
+  } else if ((2 == idx_sz) && (ct > 65536U)) {
+    ct = 65536U;
+  }
+  done_lbl = pfile_label_alloc(pf, 0);
+  test = pfile_value_temp_get(pf, VARIABLE_DEF_TYPE_BOOLEAN, 1);
+  if (!test) {
+    if (zero) {
+      value_release(zero);
+    }
+    label_release(done_lbl);
+    value_release(idx);
+    value_release(base);
+    return result;
+  }
+  if (ct) {
+    found = MALLOC(ct * sizeof(*found));
+    if (!found) {
+      pfile_log_syserr(pf, ENOMEM);
+    }
+  }
+  if (ct && !found) {
+    value_release(test);
+    if (zero) {
+      value_release(zero);
+    }
+    label_release(done_lbl);
+    value_release(idx);
+    value_release(base);
+    return result;
+  }
+  for (ii = 0; ii < ct; ii++) {
+    found[ii] = pfile_label_alloc(pf, 0);
+  }
+  for (ii = 0; ii < ct; ii++) {
+    pos = jal_string_fixed_index_const_get(pf, idx_sz,
+        (variable_const_t) ii);
+    if (pos) {
+      jal_string_12bit_branch_if_cmp(pf, OPERATOR_EQ, idx, pos,
+          found[ii], test);
+      value_release(pos);
+    }
+  }
+  jal_error_raise(pf, JAL_ERROR_SOURCE_STRING, _STRING_ERROR_NAME,
+      _STRING_ERROR_RANGE);
+  pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+      done_lbl, VALUE_NONE, VALUE_NONE, 0);
+  for (ii = 0; ii < ct; ii++) {
+    pfile_cmd_label_add(pf, found[ii]);
+    src = jal_string_12bit_direct_byte_get(pf, base, ii);
+    if (src) {
+      jal_string_assign_value(pf, result, src);
+    }
+    value_release(src);
+    pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+        done_lbl, VALUE_NONE, VALUE_NONE, 0);
+  }
+  pfile_cmd_label_add(pf, done_lbl);
+  for (ii = 0; ii < ct; ii++) {
+    label_release(found[ii]);
+  }
+  if (found) {
+    FREE(found);
+  }
+  value_release(test);
+  if (zero) {
+    value_release(zero);
+  }
+  label_release(done_lbl);
+  value_release(idx);
+  value_release(base);
+  return result;
+}
+
+/* 12-bit runtime character write into a direct fixed string, with the same
+ * constant-position dispatch and out-of-range guard. */
+boolean_t jal_string_12bit_fixed_index_write_emit(pfile_t *pf, value_t dst,
+    value_t src)
+{
+  value_t          base;
+  value_t          idx;
+  value_t          test;
+  value_t          pos;
+  value_t          dstval;
+  variable_const_t cap;
+  variable_sz_t    idx_sz;
+  size_t           ct;
+  size_t           ii;
+  label_t          done_lbl;
+  label_t         *found;
+
+  base = VALUE_NONE;
+  idx = VALUE_NONE;
+  test = VALUE_NONE;
+  pos = VALUE_NONE;
+  dstval = VALUE_NONE;
+  found = 0;
+  done_lbl = LABEL_NONE;
+  if (!jal_string_fixed_index_p(dst)
+      || !jal_string_subscript_split(pf, dst, &base, &idx)) {
+    value_release(base);
+    value_release(idx);
+    return BOOLEAN_FALSE;
+  }
+  if (!jal_string_12bit_fixed_runtime_base_p(pf, base)
+      || value_is_float(idx)) {
+    value_release(idx);
+    value_release(base);
+    return BOOLEAN_FALSE;
+  }
+  if (value_is_bit(idx)) {
+    value_t byte_idx;
+
+    byte_idx = jal_string_byte_temp_get(pf);
+    if (!byte_idx) {
+      value_release(idx);
+      value_release(base);
+      return BOOLEAN_FALSE;
+    }
+    jal_string_assign_value(pf, byte_idx, idx);
+    value_release(idx);
+    idx = byte_idx;
+    idx_sz = 1;
+  } else {
+    idx_sz = value_sz_get(idx);
+    if ((idx_sz < 1) || (idx_sz > 2)) {
+      value_release(idx);
+      value_release(base);
+      return BOOLEAN_FALSE;
+    }
+  }
+  if (!jal_string_12bit_direct_fixed_p(base, BOOLEAN_TRUE)) {
+    pfile_log(pf, PFILE_LOG_ERR,
+        "cannot assign to a const fixed string");
+    value_release(idx);
+    value_release(base);
+    return BOOLEAN_TRUE;
+  }
+  if (!src || value_is_bit(src)
+      || (value_is_string(src) && !value_is_const(src))
+      || (1 != value_byte_sz_get(src))) {
+    pfile_log(pf, PFILE_LOG_ERR,
+        "string element assignment requires a byte value");
+    value_release(idx);
+    value_release(base);
+    return BOOLEAN_TRUE;
+  }
+  if (!jal_string_fixed_runtime_ensure_direct(pf)) {
+    value_release(idx);
+    value_release(base);
+    return BOOLEAN_TRUE;
+  }
+  cap = (variable_const_t) value_ct_get(base);
+  ct = (size_t) cap;
+  if ((1 == idx_sz) && (ct > 256U)) {
+    ct = 256U;
+  } else if ((2 == idx_sz) && (ct > 65536U)) {
+    ct = 65536U;
+  }
+  done_lbl = pfile_label_alloc(pf, 0);
+  test = pfile_value_temp_get(pf, VARIABLE_DEF_TYPE_BOOLEAN, 1);
+  if (!test) {
+    label_release(done_lbl);
+    value_release(idx);
+    value_release(base);
+    return BOOLEAN_TRUE;
+  }
+  if (ct) {
+    found = MALLOC(ct * sizeof(*found));
+    if (!found) {
+      pfile_log_syserr(pf, ENOMEM);
+    }
+  }
+  if (ct && !found) {
+    value_release(test);
+    label_release(done_lbl);
+    value_release(idx);
+    value_release(base);
+    return BOOLEAN_TRUE;
+  }
+  for (ii = 0; ii < ct; ii++) {
+    found[ii] = pfile_label_alloc(pf, 0);
+  }
+  for (ii = 0; ii < ct; ii++) {
+    pos = jal_string_fixed_index_const_get(pf, idx_sz,
+        (variable_const_t) ii);
+    if (pos) {
+      jal_string_12bit_branch_if_cmp(pf, OPERATOR_EQ, idx, pos,
+          found[ii], test);
+      value_release(pos);
+    }
+  }
+  jal_error_raise(pf, JAL_ERROR_SOURCE_STRING, _STRING_ERROR_NAME,
+      _STRING_ERROR_RANGE);
+  pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+      done_lbl, VALUE_NONE, VALUE_NONE, 0);
+  for (ii = 0; ii < ct; ii++) {
+    pfile_cmd_label_add(pf, found[ii]);
+    dstval = jal_string_12bit_direct_byte_get(pf, base, ii);
+    if (dstval) {
+      jal_string_assign_value(pf, dstval, src);
+    }
+    value_release(dstval);
+    pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+        done_lbl, VALUE_NONE, VALUE_NONE, 0);
+  }
+  pfile_cmd_label_add(pf, done_lbl);
+  for (ii = 0; ii < ct; ii++) {
+    label_release(found[ii]);
+  }
+  if (found) {
+    FREE(found);
+  }
+  value_release(test);
+  label_release(done_lbl);
+  value_release(idx);
+  value_release(base);
+  return BOOLEAN_TRUE;
+}
+
+/* base/index entry for the semantic lowering of a specialized fixed formal:
+ * the generic body keeps the base and index separately, so build the same
+ * view the source parser builds and reuse the constant-position dispatch. */
+value_t jal_string_12bit_fixed_index_read_pair_emit(pfile_t *pf,
+    value_t base, value_t idx)
+{
+  value_t view;
+  value_t result;
+
+  if (!base || !idx) {
+    return VALUE_NONE;
+  }
+  view = value_clone(base);
+  if (!view) {
+    return VALUE_NONE;
+  }
+  value_baseofs2_set(view, idx);
+  value_flag_set(view, VALUE_FLAG_STRING_FIXED_INDEX);
+  result = jal_string_12bit_fixed_index_read_emit(pf, view);
+  value_release(view);
+  return result;
+}
+
+boolean_t jal_string_12bit_fixed_index_write_pair_emit(pfile_t *pf,
+    value_t base, value_t idx, value_t src)
+{
+  value_t   view;
+  boolean_t ok;
+
+  if (!base || !idx) {
+    return BOOLEAN_FALSE;
+  }
+  view = value_clone(base);
+  if (!view) {
+    return BOOLEAN_FALSE;
+  }
+  value_baseofs2_set(view, idx);
+  value_flag_set(view, VALUE_FLAG_STRING_FIXED_INDEX);
+  ok = jal_string_12bit_fixed_index_write_emit(pf, view, src);
+  value_release(view);
+  return ok;
+}
+
+/* A constant boolean value for a folded relation.  The expression parser's
+ * constant condition handling requires the value itself to be constant, not
+ * a boolean temp that merely receives a constant. */
+static value_t jal_string_boolean_const_get(pfile_t *pf, boolean_t truth)
+{
+  variable_def_t def;
+
+  def = variable_def_alloc(0, VARIABLE_DEF_TYPE_BOOLEAN, 0, 1);
+  if (!def) {
+    pfile_log_syserr(pf, ENOMEM);
+    return VALUE_NONE;
+  }
+  return pfile_constant_get(pf, truth ? 1 : 0, def);
+}
+
+/* 12-bit fixed-string equality/inequality.  Both operands are direct fixed
+ * strings (constant addresses); the comparison walks the two texts without
+ * any runtime index.  Trailing zero padding is ignored, so a shorter padded
+ * value equals the tight text. */
+static value_t jal_string_12bit_relation_emit_dst(pfile_t *pf, value_t dst,
+    value_t left, value_t right, operator_t op)
+{
+  variable_const_t left_cap;
+  variable_const_t right_cap;
+  variable_const_t max_cap;
+  size_t           max_ct;
+  size_t           ii;
+  boolean_t        both_const;
+  boolean_t        truth;
+  value_t          result;
+  value_t          zero;
+  value_t          one;
+  value_t          test;
+  value_t          left_byte;
+  value_t          right_byte;
+  variable_const_t lb;
+  variable_const_t rb;
+  label_t          mismatch_lbl;
+  label_t          done_lbl;
+  label_t         *pieces;
+  label_t          l_nonzero;
+  label_t          l_both;
+
+  left_cap = (variable_const_t) value_ct_get(left);
+  right_cap = (variable_const_t) value_ct_get(right);
+  max_cap = (left_cap > right_cap) ? left_cap : right_cap;
+  max_ct = (size_t) max_cap;
+  truth = BOOLEAN_FALSE;
+  both_const = value_is_const(left) && value_is_const(right);
+  if (both_const) {
+    truth = BOOLEAN_TRUE;
+    for (ii = 0; ii < max_ct; ii++) {
+      left_byte = jal_string_12bit_direct_byte_get(pf, left, ii);
+      right_byte = jal_string_12bit_direct_byte_get(pf, right, ii);
+      if (!left_byte || !right_byte
+          || !value_is_const(left_byte) || !value_is_const(right_byte)) {
+        truth = BOOLEAN_FALSE;
+        value_release(left_byte);
+        value_release(right_byte);
+        break;
+      }
+      lb = value_const_get(left_byte);
+      rb = value_const_get(right_byte);
+      if ((0 == lb) || (0 == rb)) {
+        truth = (lb == rb) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+        value_release(right_byte);
+        value_release(left_byte);
+        break;
+      }
+      if (lb != rb) {
+        truth = BOOLEAN_FALSE;
+        value_release(right_byte);
+        value_release(left_byte);
+        break;
+      }
+      value_release(right_byte);
+      value_release(left_byte);
+    }
+    if (OPERATOR_NE == op) {
+      truth = truth ? BOOLEAN_FALSE : BOOLEAN_TRUE;
+    }
+    if (dst) {
+      zero = jal_string_const_get(pf, 0);
+      one = jal_string_const_get(pf, 1);
+      if (!zero || !one) {
+        value_release(zero);
+        value_release(one);
+        value_release(right);
+        return VALUE_NONE;
+      }
+      jal_string_assign_value(pf, dst, truth ? one : zero);
+      value_release(zero);
+      value_release(one);
+      value_release(right);
+      return dst;
+    }
+    result = jal_string_boolean_const_get(pf, truth);
+    value_release(right);
+    return result;
+  }
+
+  result = dst ? dst : pfile_value_temp_get(pf,
+      VARIABLE_DEF_TYPE_BOOLEAN, 1);
+  zero = jal_string_const_get(pf, 0);
+  one = jal_string_const_get(pf, 1);
+  jal_string_assign_value(pf, result,
+      (OPERATOR_EQ == op) ? one : zero);
+  test = pfile_value_temp_get(pf, VARIABLE_DEF_TYPE_BOOLEAN, 1);
+  if (!test) {
+    if (zero) {
+      value_release(zero);
+    }
+    if (one) {
+      value_release(one);
+    }
+    value_release(right);
+    return result;
+  }
+  pieces = 0;
+  if (max_ct) {
+    pieces = MALLOC(2U * max_ct * sizeof(*pieces));
+    if (!pieces) {
+      pfile_log_syserr(pf, ENOMEM);
+    }
+  }
+  if (max_ct && !pieces) {
+    value_release(test);
+    if (zero) {
+      value_release(zero);
+    }
+    if (one) {
+      value_release(one);
+    }
+    value_release(right);
+    return result;
+  }
+  mismatch_lbl = pfile_label_alloc(pf, 0);
+  done_lbl = pfile_label_alloc(pf, 0);
+  for (ii = 0; ii < max_ct; ii++) {
+    left_byte = jal_string_12bit_direct_byte_get(pf, left, ii);
+    right_byte = jal_string_12bit_direct_byte_get(pf, right, ii);
+    l_nonzero = pfile_label_alloc(pf, 0);
+    l_both = pfile_label_alloc(pf, 0);
+    pieces[ii * 2U] = l_nonzero;
+    pieces[ii * 2U + 1U] = l_both;
+    jal_string_12bit_branch_if_cmp(pf, OPERATOR_NE, left_byte, zero,
+        l_nonzero, test);
+    jal_string_12bit_branch_if_cmp(pf, OPERATOR_EQ, right_byte, zero,
+        done_lbl, test);
+    pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+        mismatch_lbl, VALUE_NONE, VALUE_NONE, 0);
+    pfile_cmd_label_add(pf, l_nonzero);
+    jal_string_12bit_branch_if_cmp(pf, OPERATOR_NE, right_byte, zero,
+        l_both, test);
+    pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+        mismatch_lbl, VALUE_NONE, VALUE_NONE, 0);
+    pfile_cmd_label_add(pf, l_both);
+    jal_string_12bit_branch_if_cmp(pf, OPERATOR_NE, left_byte, right_byte,
+        mismatch_lbl, test);
+    value_release(right_byte);
+    value_release(left_byte);
+  }
+  pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+      done_lbl, VALUE_NONE, VALUE_NONE, 0);
+  pfile_cmd_label_add(pf, mismatch_lbl);
+  jal_string_assign_value(pf, result,
+      (OPERATOR_EQ == op) ? zero : one);
+  pfile_cmd_label_add(pf, done_lbl);
+  for (ii = 0; ii < max_ct; ii++) {
+    label_release(pieces[ii * 2U]);
+    label_release(pieces[ii * 2U + 1U]);
+  }
+  if (pieces) {
+    FREE(pieces);
+  }
+  label_release(done_lbl);
+  label_release(mismatch_lbl);
+  value_release(test);
+  if (zero) {
+    value_release(zero);
+  }
+  if (one) {
+    value_release(one);
+  }
+  value_release(right);
+  return result;
+}
+
 /* DST == VALUE_NONE allocates the result temp (the parse-time caller owns
  * it); a caller that already owns the destination -- the semantic lowering
  * of a deferred relation node -- passes it, so the emitted assignments write
@@ -3280,7 +4416,13 @@ static value_t jal_string_relation_emit_dst(pfile_t *pf, value_t dst,
   if (!left || !right) {
     return VALUE_NONE;
   }
-  jal_string_core_gate(pf);
+  if (jal_string_ragged_array_p(left) || jal_string_ragged_array_p(right)) {
+    pfile_log(pf, PFILE_LOG_ERR,
+        "a ragged constant string array cannot be used as a whole; "
+        "index one element");
+    value_release(right);
+    return VALUE_NONE;
+  }
   /* A one-character literal is a char code in a numeric comparison:
    * `"a" == c` must keep working (and must not reach the byte walker).
    * When the other operand IS a string source the literal is treated as
@@ -3301,6 +4443,13 @@ static value_t jal_string_relation_emit_dst(pfile_t *pf, value_t dst,
     value_release(right);
     return VALUE_NONE;
   }
+  if (jal_string_core_is_12bit(pf)
+      && ((OPERATOR_EQ == op) || (OPERATOR_NE == op))
+      && jal_string_12bit_direct_fixed_p(left, BOOLEAN_FALSE)
+      && jal_string_12bit_direct_fixed_p(right, BOOLEAN_FALSE)) {
+    return jal_string_12bit_relation_emit_dst(pf, dst, left, right, op);
+  }
+  jal_string_core_op_gate(pf);
   /* `parse_operand` also accepts numeric values because `&` chains render
    * them (stage 2a/2b).  A RELATION has no such coercion: `s == 5` used to
    * reach the byte walker with a scalar and assert in value_dereference.
@@ -3393,7 +4542,9 @@ boolean_t jal_string_relation_emit_into(pfile_t *pf, value_t dst,
 
 value_t jal_string_relation_operand_parse(pfile_t *pf)
 {
-  jal_string_core_gate(pf);
+  /* The relation emitter decides whether a 12-bit operand can be compared
+   * with direct addresses; taking the gate here would also reject the
+   * direct fixed-string form and the one-character numeric literal case. */
   return jal_string_parse_operand(pf);
 }
 
@@ -3705,6 +4856,14 @@ static value_t jal_string_parse_operand_log(pfile_t *pf, pfile_log_t plog)
         pf_token_get(pf, PF_TOKEN_NEXT);
       }
     }
+  }
+  if (val && jal_string_ragged_array_p(val)
+      && (PFILE_LOG_ERR == plog)) {
+    pfile_log(pf, PFILE_LOG_ERR,
+        "a ragged constant string array cannot be used as a whole; "
+        "index one element");
+    value_release(val);
+    val = VALUE_NONE;
   }
   /* arrays (bare or string-flagged) pass to the chain resolver: byte
    * arrays become verbatim sources there, other element types get the
@@ -5413,7 +6572,10 @@ value_t jal_string_concat_chain_emit(pfile_t *pf, value_t first)
   value_t   temp;
   boolean_t ok;
 
-  jal_string_core_gate(pf);
+  /* Do not take the run-time-string gate up front: an all-constant chain
+   * folds to a const text below and is legal on the 12-bit core.  A chain
+   * that does not fold reaches the fixed/dynamic concat path, which takes
+   * the gate. */
   items = 0;
   lens = 0;
   item_ct = 0;
@@ -5547,6 +6709,93 @@ value_t jal_string_expr_concat_emit(pfile_t *pf, value_t left, value_t right)
  * destinations; using the array count for the const/fixed kinds copies the
  * zero padding as if it were text (the D1-D3 defects in
  * docs/designs/string_promotion_20261210.md). */
+/* 12-bit direct fixed string: the effective text length is the first zero
+ * byte, or the capacity.  There is no indirect addressing, so the scan is
+ * emitted as one check per constant position. */
+static value_t jal_string_12bit_fixed_text_len_emit(pfile_t *pf,
+    value_t src)
+{
+  variable_const_t cap;
+  size_t           ct;
+  size_t           ii;
+  label_t          done_lbl;
+  label_t         *found;
+  value_t          len;
+  value_t          capv;
+  value_t          zero;
+  value_t          pos;
+  value_t          byte;
+  value_t          test;
+
+  cap = (variable_const_t) value_ct_get(src);
+  ct = (size_t) cap;
+  done_lbl = pfile_label_alloc(pf, 0);
+  len = jal_string_temp_index_get(pf);
+  capv = jal_string_index_const_get(pf, cap);
+  zero = jal_string_const_get(pf, 0);
+  test = pfile_value_temp_get(pf, VARIABLE_DEF_TYPE_BOOLEAN, 1);
+  found = 0;
+  if (!len || !capv || !test) {
+    value_release(len);
+    value_release(capv);
+    value_release(zero);
+    value_release(test);
+    label_release(done_lbl);
+    return VALUE_NONE;
+  }
+  jal_string_assign_value(pf, len, capv);
+  if (ct) {
+    found = MALLOC(ct * sizeof(*found));
+    if (!found) {
+      pfile_log_syserr(pf, ENOMEM);
+    }
+  }
+  if (found) {
+    for (ii = 0; ii < ct; ii++) {
+      found[ii] = pfile_label_alloc(pf, 0);
+    }
+    for (ii = 0; ii < ct; ii++) {
+      pos = jal_string_index_const_get(pf, (variable_const_t) ii);
+      byte = jal_string_array_elem_get(pf, src, pos);
+      if (byte) {
+        jal_string_12bit_branch_if_cmp(pf, OPERATOR_EQ, byte, zero,
+            found[ii], test);
+        value_release(byte);
+      }
+      value_release(pos);
+    }
+    pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+        done_lbl, VALUE_NONE, VALUE_NONE, 0);
+    for (ii = 0; ii < ct; ii++) {
+      pfile_cmd_label_add(pf, found[ii]);
+      pos = jal_string_index_const_get(pf, (variable_const_t) ii);
+      if (pos) {
+        jal_string_assign_value(pf, len, pos);
+        value_release(pos);
+      }
+      pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+          done_lbl, VALUE_NONE, VALUE_NONE, 0);
+    }
+    for (ii = 0; ii < ct; ii++) {
+      label_release(found[ii]);
+    }
+    FREE(found);
+  } else {
+    pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+        done_lbl, VALUE_NONE, VALUE_NONE, 0);
+  }
+  pfile_cmd_label_add(pf, done_lbl);
+  if (zero) {
+    value_release(zero);
+  }
+  if (capv) {
+    value_release(capv);
+  }
+  value_release(test);
+  label_release(done_lbl);
+  return len;
+}
+
 static value_t jal_string_text_len_emit(pfile_t *pf, value_t src)
 {
   label_t loop_lbl;
@@ -5565,6 +6814,13 @@ static value_t jal_string_text_len_emit(pfile_t *pf, value_t src)
     return jal_string_index_const_get(pf,
         jal_string_const_text_len_get(src));
   }
+  if (jal_string_core_is_12bit(pf)) {
+    if (jal_string_12bit_direct_fixed_p(src, BOOLEAN_FALSE)) {
+      return jal_string_12bit_fixed_text_len_emit(pf, src);
+    }
+    jal_string_core_op_gate(pf);
+    return jal_string_index_const_get(pf, value_ct_get(src));
+  }
   loop_lbl = pfile_label_alloc(pf, 0);
   done_lbl = pfile_label_alloc(pf, 0);
   idx   = jal_string_temp_index_get(pf);
@@ -5578,7 +6834,7 @@ static value_t jal_string_text_len_emit(pfile_t *pf, value_t src)
   pfile_cmd_label_add(pf, loop_lbl);
   jal_string_branch_if_value_cmp(pf, OPERATOR_GE, idx, cap,
       CMD_BRANCHCOND_TRUE, done_lbl);
-  byte = jal_string_array_elem_get(src, idx);
+  byte = jal_string_array_elem_get(pf, src, idx);
   jal_string_branch_if_value_cmp(pf, OPERATOR_EQ, byte, zero,
       CMD_BRANCHCOND_TRUE, done_lbl);
   pfile_cmd_op_add(pf, OPERATOR_ADD, &idx, idx, one);
@@ -5630,7 +6886,7 @@ static void jal_string_fixed_copy_at_emit(pfile_t *pf, value_t dst,
   jal_string_branch_if_value_cmp(pf, OPERATOR_GE, idx, len,
       CMD_BRANCHCOND_TRUE, done_lbl);
   dst_ofs = jal_string_binary_emit(pf, OPERATOR_ADD, ofs, idx);
-  dst_byte = jal_string_array_elem_get(dst, dst_ofs);
+  dst_byte = jal_string_array_elem_get(pf, dst, dst_ofs);
   src_byte = jal_string_source_byte_get(pf, src, idx);
   jal_string_assign_value(pf, dst_byte, src_byte);
   pfile_cmd_op_add(pf, OPERATOR_ADD, &idx, idx, one);
@@ -5672,7 +6928,7 @@ static void jal_string_fixed_zero_fill_emit(pfile_t *pf, value_t dst,
   pfile_cmd_label_add(pf, loop_lbl);
   jal_string_branch_if_value_cmp(pf, OPERATOR_GE, idx, cap,
       CMD_BRANCHCOND_TRUE, done_lbl);
-  dst_byte = jal_string_array_elem_get(dst, idx);
+  dst_byte = jal_string_array_elem_get(pf, dst, idx);
   jal_string_assign_value(pf, dst_byte, zero);
   pfile_cmd_op_add(pf, OPERATOR_ADD, &idx, idx, one);
   pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
@@ -5741,6 +6997,212 @@ static void jal_string_fixed_assignment_emit(pfile_t *pf, value_t dst,
   label_release(ok_lbl);
 }
 
+/* 12-bit direct fixed-string copy: `len` is the (clamped) text length and
+ * every destination position is a compile-time address.  Positions at or
+ * past `len` take the shared zero chain. */
+static void jal_string_12bit_copy_with_len_emit(pfile_t *pf, value_t dst,
+    value_t src, value_t len)
+{
+  variable_const_t dst_cap;
+  variable_const_t src_cap;
+  size_t           dst_ct;
+  size_t           copy_ct;
+  size_t           ii;
+  label_t          done_lbl;
+  label_t         *zero_labels;
+  value_t          zero;
+  value_t          pos;
+  value_t          src_byte;
+  value_t          dst_byte;
+  value_t          test;
+
+  dst_cap = (variable_const_t) value_ct_get(dst);
+  src_cap = (variable_const_t) value_ct_get(src);
+  dst_ct = (size_t) dst_cap;
+  copy_ct = (dst_ct < (size_t) src_cap) ? dst_ct : (size_t) src_cap;
+  done_lbl = pfile_label_alloc(pf, 0);
+  zero = jal_string_const_get(pf, 0);
+  test = pfile_value_temp_get(pf, VARIABLE_DEF_TYPE_BOOLEAN, 1);
+  zero_labels = 0;
+  if (!test) {
+    if (zero) {
+      value_release(zero);
+    }
+    label_release(done_lbl);
+    return;
+  }
+  if (dst_ct) {
+    zero_labels = MALLOC(dst_ct * sizeof(*zero_labels));
+    if (!zero_labels) {
+      pfile_log_syserr(pf, ENOMEM);
+    }
+  }
+  if (dst_ct && !zero_labels) {
+    value_release(test);
+    if (zero) {
+      value_release(zero);
+    }
+    label_release(done_lbl);
+    return;
+  }
+  for (ii = 0; ii < dst_ct; ii++) {
+    zero_labels[ii] = pfile_label_alloc(pf, 0);
+  }
+  for (ii = 0; ii < copy_ct; ii++) {
+    pos = jal_string_index_const_get(pf, (variable_const_t) ii);
+    jal_string_12bit_branch_if_cmp(pf, OPERATOR_LE, len, pos,
+        zero_labels[ii], test);
+    src_byte = jal_string_array_elem_get(pf, src, pos);
+    dst_byte = jal_string_array_elem_get(pf, dst, pos);
+    if (src_byte && dst_byte) {
+      jal_string_assign_value(pf, dst_byte, src_byte);
+    }
+    value_release(dst_byte);
+    value_release(src_byte);
+    value_release(pos);
+  }
+  if (copy_ct < dst_ct) {
+    pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+        zero_labels[copy_ct], VALUE_NONE, VALUE_NONE, 0);
+  } else {
+    pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+        done_lbl, VALUE_NONE, VALUE_NONE, 0);
+  }
+  for (ii = 0; ii < dst_ct; ii++) {
+    pfile_cmd_label_add(pf, zero_labels[ii]);
+    pos = jal_string_index_const_get(pf, (variable_const_t) ii);
+    dst_byte = jal_string_array_elem_get(pf, dst, pos);
+    if (dst_byte && zero) {
+      jal_string_assign_value(pf, dst_byte, zero);
+    }
+    value_release(dst_byte);
+    value_release(pos);
+  }
+  pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
+      done_lbl, VALUE_NONE, VALUE_NONE, 0);
+  pfile_cmd_label_add(pf, done_lbl);
+  for (ii = 0; ii < dst_ct; ii++) {
+    label_release(zero_labels[ii]);
+  }
+  if (zero_labels) {
+    FREE(zero_labels);
+  }
+  value_release(test);
+  if (zero) {
+    value_release(zero);
+  }
+  label_release(done_lbl);
+}
+
+/* 12-bit direct fixed-string assignment.  The source may be const (the text
+ * and its fit are decided at compile time) or a fixed variable (the text is
+ * scanned at run time).  Assignment semantics are the generic fixed-string
+ * ones: copy what fits and set _string_error OVERFLOW when the source text is
+ * longer than the destination capacity. */
+static void jal_string_12bit_fixed_assignment_emit(pfile_t *pf, value_t dst,
+    value_t src)
+{
+  variable_const_t dst_cap;
+  variable_ct_t    src_len;
+  size_t           copy_ct;
+  size_t           ii;
+  value_t          err;
+  value_t          zero;
+  value_t          cap;
+  value_t          len;
+  value_t          idx;
+  value_t          test;
+  value_t          src_byte;
+  value_t          dst_byte;
+  label_t          ok_lbl;
+
+  if (!jal_string_12bit_direct_fixed_p(dst, BOOLEAN_TRUE)
+      || !jal_string_12bit_direct_fixed_p(src, BOOLEAN_FALSE)) {
+    jal_string_core_op_gate(pf);
+    return;
+  }
+  if (!jal_string_fixed_runtime_ensure_direct(pf)) {
+    return;
+  }
+  dst_cap = (variable_const_t) value_ct_get(dst);
+  err = jal_string_named_value_get(pf, _STRING_ERROR_NAME);
+  zero = jal_string_const_get(pf, _STRING_ERROR_NONE);
+  cap = VALUE_NONE;
+  len = VALUE_NONE;
+  idx = VALUE_NONE;
+  test = VALUE_NONE;
+  src_byte = VALUE_NONE;
+  dst_byte = VALUE_NONE;
+  ok_lbl = LABEL_NONE;
+  if (!err || !zero) {
+    value_release(err);
+    value_release(zero);
+    return;
+  }
+  jal_string_assign_value(pf, err, zero);
+  if (value_is_const(src)) {
+    src_len = jal_string_const_text_len_get(src);
+    if ((variable_const_t) src_len > dst_cap) {
+      jal_error_raise(pf, JAL_ERROR_SOURCE_STRING, _STRING_ERROR_NAME,
+          _STRING_ERROR_OVERFLOW);
+      copy_ct = (size_t) dst_cap;
+    } else {
+      copy_ct = (size_t) src_len;
+    }
+    for (ii = 0; ii < copy_ct; ii++) {
+      src_byte = jal_string_12bit_direct_byte_get(pf, src, ii);
+      idx = jal_string_index_const_get(pf, (variable_const_t) ii);
+      dst_byte = jal_string_array_elem_get(pf, dst, idx);
+      if (src_byte && dst_byte) {
+        jal_string_assign_value(pf, dst_byte, src_byte);
+      }
+      value_release(dst_byte);
+      value_release(src_byte);
+      value_release(idx);
+    }
+    for (ii = copy_ct; ii < (size_t) dst_cap; ii++) {
+      idx = jal_string_index_const_get(pf, (variable_const_t) ii);
+      dst_byte = jal_string_array_elem_get(pf, dst, idx);
+      if (dst_byte) {
+        jal_string_assign_value(pf, dst_byte, zero);
+      }
+      value_release(dst_byte);
+      value_release(idx);
+    }
+  } else {
+    len = jal_string_12bit_fixed_text_len_emit(pf, src);
+    cap = jal_string_index_const_get(pf, dst_cap);
+    if (!len || !cap) {
+      value_release(cap);
+      value_release(len);
+      value_release(zero);
+      value_release(err);
+      return;
+    }
+    test = pfile_value_temp_get(pf, VARIABLE_DEF_TYPE_BOOLEAN, 1);
+    if (!test) {
+      value_release(cap);
+      value_release(len);
+      value_release(zero);
+      value_release(err);
+      return;
+    }
+    ok_lbl = pfile_label_alloc(pf, 0);
+    jal_string_12bit_branch_if_cmp(pf, OPERATOR_LE, len, cap, ok_lbl, test);
+    jal_error_raise(pf, JAL_ERROR_SOURCE_STRING, _STRING_ERROR_NAME,
+        _STRING_ERROR_OVERFLOW);
+    jal_string_assign_value(pf, len, cap);
+    pfile_cmd_label_add(pf, ok_lbl);
+    jal_string_12bit_copy_with_len_emit(pf, dst, src, len);
+    label_release(ok_lbl);
+    value_release(test);
+    value_release(cap);
+    value_release(len);
+  }
+  value_release(zero);
+  value_release(err);
+}
+
 /* Declaration/initializer store: a fixed destination uses the fixed copy
  * (text length, zero fill), a dynamic one the handle assign.  A CONST
  * source is left to the caller's aggregate assign: that copy is emitted
@@ -5759,7 +7221,13 @@ boolean_t jal_string_initializer_store_emit(pfile_t *pf, value_t dst,
     return BOOLEAN_FALSE;
   }
   if (jal_string_is_fixed(dst)) {
-    jal_string_fixed_assignment_emit(pf, dst, src);
+    if (jal_string_core_is_12bit(pf)
+        && jal_string_12bit_direct_fixed_p(dst, BOOLEAN_TRUE)
+        && jal_string_12bit_direct_fixed_p(src, BOOLEAN_FALSE)) {
+      jal_string_12bit_fixed_assignment_emit(pf, dst, src);
+    } else {
+      jal_string_fixed_assignment_emit(pf, dst, src);
+    }
     return BOOLEAN_TRUE;
   }
   return BOOLEAN_FALSE;
@@ -5928,6 +7396,234 @@ static void jal_string_fixed_concat_emit(pfile_t *pf, value_t dst,
   FREE(lens);
 }
 
+/* Resolve one RHS operand for a direct 12-bit fixed-string assignment.
+ * String sources must be direct; a byte array is coerced like the generic
+ * chain resolver; a numeric constant renders at compile time.  Anything that
+ * would need indirect addressing is rejected with the run-time-string gate.
+ * The returned value is owned by the caller. */
+static value_t jal_string_12bit_assignment_item_get(pfile_t *pf,
+    value_t item)
+{
+  value_t len;
+  value_t conv;
+
+  if (!item) {
+    return VALUE_NONE;
+  }
+  if (jal_string_is_source(item)) {
+    if (jal_string_12bit_direct_fixed_p(item, BOOLEAN_FALSE)) {
+      return item;
+    }
+    jal_string_core_op_gate(pf);
+    value_release(item);
+    return VALUE_NONE;
+  }
+  if (value_is_array(item)) {
+    len = VALUE_NONE;
+    conv = jal_string_array_chain_source(pf, item, &len);
+    if (len) {
+      value_release(len);
+    }
+    if (!conv) {
+      return VALUE_NONE;
+    }
+    if (jal_string_12bit_direct_fixed_p(conv, BOOLEAN_FALSE)) {
+      return conv;
+    }
+    jal_string_core_op_gate(pf);
+    value_release(conv);
+    return VALUE_NONE;
+  }
+  if (jal_string_is_numeric_value(item)) {
+    if (value_is_const(item)) {
+      len = VALUE_NONE;
+      conv = jal_string_number_source_emit(pf, item, &len);
+      value_release(item);
+      if (len) {
+        value_release(len);
+      }
+      if (!conv) {
+        return VALUE_NONE;
+      }
+      if (jal_string_12bit_direct_fixed_p(conv, BOOLEAN_FALSE)) {
+        return conv;
+      }
+      jal_string_core_op_gate(pf);
+      value_release(conv);
+      return VALUE_NONE;
+    }
+    jal_string_core_op_gate(pf);
+    value_release(item);
+    return VALUE_NONE;
+  }
+  pfile_log(pf, PFILE_LOG_ERR, "string value expected");
+  value_release(item);
+  return VALUE_NONE;
+}
+
+/* 12-bit direct concatenation into a fixed destination when every item is a
+ * compile-time const text.  Concat semantics: a result longer than the
+ * destination leaves the destination unchanged and sets OVERFLOW. */
+static void jal_string_12bit_fixed_concat_const_emit(pfile_t *pf, value_t dst,
+    value_t *items, size_t item_ct)
+{
+  variable_const_t dst_cap;
+  size_t           total;
+  size_t           dstpos;
+  size_t           ii;
+  size_t           jj;
+  variable_ct_t    len;
+  value_t          err;
+  value_t          zero;
+  value_t          idx;
+  value_t          src_byte;
+  value_t          dst_byte;
+
+  if (!jal_string_12bit_direct_fixed_p(dst, BOOLEAN_TRUE)) {
+    jal_string_core_op_gate(pf);
+    return;
+  }
+  total = 0;
+  for (ii = 0; ii < item_ct; ii++) {
+    if (!value_is_const(items[ii])
+        || !jal_string_12bit_direct_fixed_p(items[ii], BOOLEAN_FALSE)) {
+      jal_string_core_op_gate(pf);
+      return;
+    }
+    total += (size_t) jal_string_const_text_len_get(items[ii]);
+  }
+  if (!jal_string_fixed_runtime_ensure_direct(pf)) {
+    return;
+  }
+  dst_cap = (variable_const_t) value_ct_get(dst);
+  err = jal_string_named_value_get(pf, _STRING_ERROR_NAME);
+  zero = jal_string_const_get(pf, _STRING_ERROR_NONE);
+  idx = VALUE_NONE;
+  src_byte = VALUE_NONE;
+  dst_byte = VALUE_NONE;
+  if (!err || !zero) {
+    value_release(err);
+    value_release(zero);
+    return;
+  }
+  jal_string_assign_value(pf, err, zero);
+  if (total > (size_t) dst_cap) {
+    jal_error_raise(pf, JAL_ERROR_SOURCE_STRING, _STRING_ERROR_NAME,
+        _STRING_ERROR_OVERFLOW);
+    value_release(zero);
+    value_release(err);
+    return;
+  }
+  dstpos = 0;
+  for (ii = 0; ii < item_ct; ii++) {
+    len = jal_string_const_text_len_get(items[ii]);
+    for (jj = 0; jj < (size_t) len; jj++) {
+      src_byte = jal_string_12bit_direct_byte_get(pf, items[ii], jj);
+      idx = jal_string_index_const_get(pf, (variable_const_t) dstpos);
+      dst_byte = jal_string_array_elem_get(pf, dst, idx);
+      if (src_byte && dst_byte) {
+        jal_string_assign_value(pf, dst_byte, src_byte);
+      }
+      value_release(dst_byte);
+      value_release(src_byte);
+      value_release(idx);
+      dstpos++;
+    }
+  }
+  for (; dstpos < (size_t) dst_cap; dstpos++) {
+    idx = jal_string_index_const_get(pf, (variable_const_t) dstpos);
+    dst_byte = jal_string_array_elem_get(pf, dst, idx);
+    if (dst_byte) {
+      jal_string_assign_value(pf, dst_byte, zero);
+    }
+    value_release(dst_byte);
+    value_release(idx);
+  }
+  value_release(zero);
+  value_release(err);
+}
+
+/* Fixed-string assignment statement RHS for a direct 12-bit destination.
+ * The chain shape matches the generic parser: a single operand has
+ * assignment semantics; an `&` chain has concat semantics. */
+static boolean_t jal_string_12bit_assignment_parse_emit(pfile_t *pf,
+    value_t dst)
+{
+  value_t  *items;
+  size_t    item_ct;
+  size_t    item_alloc;
+  boolean_t saw_concat;
+  boolean_t all_const;
+  boolean_t ok;
+
+  items = 0;
+  item_ct = 0;
+  item_alloc = 0;
+  saw_concat = BOOLEAN_FALSE;
+  all_const = BOOLEAN_TRUE;
+  ok = BOOLEAN_TRUE;
+  do {
+    value_t item;
+
+    item = jal_string_parse_operand(pf);
+    if (!item) {
+      ok = BOOLEAN_FALSE;
+      break;
+    }
+    item = jal_string_12bit_assignment_item_get(pf, item);
+    if (!item) {
+      ok = BOOLEAN_FALSE;
+      break;
+    }
+    if (!value_is_const(item)) {
+      all_const = BOOLEAN_FALSE;
+    }
+    if (item_ct == item_alloc) {
+      size_t  new_alloc;
+      value_t *new_items;
+
+      new_alloc = item_alloc ? item_alloc * 2 : 4;
+      new_items = MALLOC(new_alloc * sizeof(*items));
+      if (!new_items) {
+        pfile_log_syserr(pf, ENOMEM);
+        value_release(item);
+        ok = BOOLEAN_FALSE;
+        break;
+      }
+      if (item_ct) {
+        memcpy(new_items, items, item_ct * sizeof(*items));
+      }
+      FREE(items);
+      items = new_items;
+      item_alloc = new_alloc;
+    }
+    items[item_ct] = item;
+    item_ct++;
+    if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "&")) {
+      saw_concat = BOOLEAN_TRUE;
+      pf_token_get(pf, PF_TOKEN_NEXT);
+    } else {
+      break;
+    }
+  } while (BOOLEAN_TRUE);
+
+  if (ok && item_ct) {
+    if (!saw_concat) {
+      jal_string_12bit_fixed_assignment_emit(pf, dst, items[0]);
+    } else if (all_const) {
+      jal_string_12bit_fixed_concat_const_emit(pf, dst, items, item_ct);
+    } else {
+      jal_string_core_op_gate(pf);
+    }
+  }
+  while (item_ct) {
+    item_ct--;
+    value_release(items[item_ct]);
+  }
+  FREE(items);
+  return ok;
+}
+
 boolean_t jal_string_assignment_parse_emit(pfile_t *pf, value_t dst)
 {
   value_t  *items;
@@ -5944,7 +7640,11 @@ boolean_t jal_string_assignment_parse_emit(pfile_t *pf, value_t dst)
   if (jal_string_is_dynamic(dst)) {
     jal_string_note_realloc_dst(pf, dst);
   }
-  jal_string_core_gate(pf);
+  if (jal_string_core_is_12bit(pf)
+      && jal_string_12bit_direct_fixed_p(dst, BOOLEAN_TRUE)) {
+    return jal_string_12bit_assignment_parse_emit(pf, dst);
+  }
+  jal_string_core_op_gate(pf);
   items = 0;
   lens = 0;
   item_ct = 0;
@@ -6046,7 +7746,7 @@ boolean_t jal_string_assignment_emit(pfile_t *pf, value_t dst, value_t src)
   if (!jal_string_is_dynamic(dst)) {
     return BOOLEAN_FALSE;
   }
-  jal_string_core_gate(pf);
+  jal_string_core_op_gate(pf);
   if (jal_string_same_dynamic_storage(dst, src)) {
     return BOOLEAN_TRUE;
   }
@@ -7229,7 +8929,7 @@ value_t jal_string_cast_parse_emit(pfile_t *pf)
   unsigned          pad;
   value_t           result;
 
-  jal_string_core_gate(pf);
+  jal_string_core_op_gate(pf);
   result   = VALUE_NONE;
   name = pf_token_get(pf, PF_TOKEN_CURRENT);
   if (!jal_string_cast_from_name(name, &which)) {
@@ -7762,7 +9462,7 @@ value_t jal_string_builtin_parse_emit(pfile_t *pf, const char *name)
   boolean_t is_to_array_truncate;
   boolean_t is_heap_compact;
 
-  jal_string_core_gate(pf);
+  jal_string_core_op_gate(pf);
   /* `name` points into the token buffer and the argument parse below
    * overwrites it: keep a copy for the outline decision. */
   name_buf[0] = 0;

@@ -31,6 +31,17 @@
 #define VALUE_FLAG_DEAD         0x0040U /* refcount reached 0: any use is a bug */
 #define VALUE_FLAG_SLOT_POINTEE 0x0080U /* S3: array-of-pointers element whose
                                          pointee subscript rides in baseofs2 */
+#define VALUE_FLAG_STRING_RAGGED_VIEW 0x0100U /* a ragged constant string
+                                         element: the value's variable is the
+                                         packed const blob and baseofs is the
+                                         element offset; its length comes from
+                                         the NUL-terminated text */
+#define VALUE_FLAG_STRING_FIXED_INDEX 0x0200U /* a fixed-string character
+                                         subscript with a runtime index:
+                                         baseofs2 carries the index, baseofs
+                                         the fixed string's constant element
+                                         offset; the 12-bit front end emits a
+                                         direct dispatch over the capacity */
 
 value_t   value_alloc(variable_t var);
 void      value_lock(value_t val);

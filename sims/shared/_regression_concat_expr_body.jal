@@ -9,7 +9,7 @@
 --    side), procedure arguments.  Six checkpoints: RHS chain `==`,
 --    chain-LHS `==`, `!=` with a chain, chain as a procedure argument
 --    (marshalled through the open byte-array formal), fixed-content
---    equality, and a length-mismatch `!=`.  Fixed `string[N]` SOURCES
+--    equality, and a length-mismatch `!=`.  Fixed `string*N` SOURCES
 --    are deliberately not exercised: their capacity-length semantics in
 --    heap concat predate this work (see
 --).

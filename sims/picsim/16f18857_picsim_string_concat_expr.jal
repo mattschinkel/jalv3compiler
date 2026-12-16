@@ -36,10 +36,10 @@ pin_A0_direction = OUTPUT
 
 include regression
 
-var string[4] S1 = 5 & "a"
+var string*4 S1 = 5 & "a"
 const string C1 = 5 & "a"
-var string[8] F1 = "abb"
-var string[8] F2 = "bb"
+var string*8 F1 = "abb"
+var string*8 F2 = "bb"
 
 var volatile byte s1_0 = 0
 var volatile byte s1_1 = 0

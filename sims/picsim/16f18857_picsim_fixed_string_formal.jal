@@ -4,11 +4,11 @@
 -- Compiler: JALv2
 --
 -- Description:
---    `p("hello")` on a `string[16] in s` formal used to be a type
+--    `p("hello")` on a `string*16 in s` formal used to be a type
 --    mismatch -- the literal's char-count def never matched the
 --    formal's capacity def, and only the exact count==N coincidence
 --    compiled (`p("0123456789abcdef")`). Literal actuals now stage
---    into a compiler `var string[16]` cell (zero-padded by the fixed
+--    into a compiler `var string*16` cell (zero-padded by the fixed
 --    assign; a longer literal is a clean compile error). This body
 --    checks character reads inside the callee for literals of several
 --    lengths (including empty and the exact-N shape) and the unchanged
@@ -34,14 +34,14 @@ include regression_16f18857_device
 include regression
 
 var byte _string_error = 0
-var string[16] _ff_buf
+var string*16 _ff_buf
 var volatile byte _ff_a
 var volatile byte _ff_b
 var volatile byte _ff_c
 var volatile byte _ff_d
 var volatile byte _ff_e
 
-procedure _ff_probe(string[16] in s) is
+procedure _ff_probe(string*16 in s) is
    _ff_a = s[0]
    _ff_b = s[4]
    _ff_c = s[5]

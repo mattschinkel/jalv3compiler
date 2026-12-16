@@ -779,7 +779,7 @@ static boolean_t jal_proc_strclone_eligible(pfile_proc_t *orig)
 /* find or create the string-flavored clone (documented at the
  * definition) */
 static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
-    size_t mask);
+    size_t mask, boolean_t fixed, const variable_const_t *caps);
 
 void jal_parse_procedure_common(pfile_t *pf, jal_parse_proc_type type,
   const pfile_pos_t *statement_start)
@@ -1279,13 +1279,14 @@ void jal_parse_procedure_common(pfile_t *pf, jal_parse_proc_type type,
 }
 
 /* build the clone's def: the original's members with every open byte-array
- * formal whose bit is set in MASK re-flavored as a dynamic-string handle.
- * The hidden count member of a re-flavored formal is DROPPED (the call site
- * remaps its parameter array); every other member -- including open-array
- * formals NOT in the mask -- is duplicated unchanged, so their pointer/view
- * marshalling and count slot survive in the same variant. */
+ * formal whose bit is set in MASK re-flavored as a dynamic-string handle, or
+ * when FIXED is true as a direct fixed-width string of the capacity in
+ * CAPS.  The hidden count/tag members of a re-flavored formal are DROPPED
+ * (the call site remaps its parameter array); every other member -- including
+ * open-array formals NOT in the mask -- is duplicated unchanged, so their
+ * pointer/view marshalling and count slot survive in the same variant. */
 static variable_def_t jal_proc_strclone_def(pfile_t *pf, pfile_proc_t *orig,
-    size_t mask)
+    size_t mask, boolean_t fixed, const variable_const_t *caps)
 {
   variable_def_t       def;
   variable_def_t       odef;
@@ -1361,7 +1362,32 @@ static variable_def_t jal_proc_strclone_def(pfile_t *pf, pfile_proc_t *orig,
         && jal_proc_strclone_mask_test(mask, mi)) {
       variable_def_t sdef;
 
-      sdef = jal_string_dynamic_def_alloc(pf);
+      if (fixed) {
+        variable_const_t cap;
+
+        cap = (caps && (mi < JAL_PROC_STRCLONE_MASK_BITS))
+          ? caps[mi] : 0;
+        sdef = cap ? jal_string_fixed_type_alloc(pf, (variable_ct_t) cap)
+          : VARIABLE_DEF_NONE;
+        if (sdef) {
+          sdef = variable_def_flags_change(sdef,
+              (variable_def_flags_get_all(sdef)
+                | VARIABLE_DEF_FLAG_IN)
+              & ~(VARIABLE_DEF_FLAG_OUT | VARIABLE_DEF_FLAG_BYREF));
+        }
+      } else {
+        sdef = jal_string_dynamic_def_alloc(pf);
+        if (sdef) {
+          /* always IN|OUT: a byte-array `out` formal still receives the
+           * CALLER's buffer (the array semantics), so the clone's string
+           * formal must stage the caller's handle -- a plain `string out`
+           * formal is callee-fresh and the body would read a stale handle
+           * (the second fill4 call wrote into the previous call's string) */
+          sdef = variable_def_flags_change(sdef,
+              variable_def_flags_get_all(sdef)
+              | VARIABLE_DEF_FLAG_IN | VARIABLE_DEF_FLAG_OUT);
+        }
+      }
       if (!sdef) {
         variable_def_free(def);
         for (si = 0; si < skip_ct; si++) {
@@ -1369,14 +1395,6 @@ static variable_def_t jal_proc_strclone_def(pfile_t *pf, pfile_proc_t *orig,
         }
         return VARIABLE_DEF_NONE;
       }
-      /* always IN|OUT: a byte-array `out` formal still receives the
-       * CALLER's buffer (the array semantics), so the clone's string
-       * formal must stage the caller's handle -- a plain `string out`
-       * formal is callee-fresh and the body would read a stale handle
-       * (the second fill4 call wrote into the previous call's string) */
-      sdef = variable_def_flags_change(sdef,
-          variable_def_flags_get_all(sdef)
-          | VARIABLE_DEF_FLAG_IN | VARIABLE_DEF_FLAG_OUT);
       mdef = sdef;
     } else if (mdef) {
       mdef = variable_def_dup(mdef);
@@ -1408,6 +1426,9 @@ static void jal_proc_strclone_drop(pfile_proc_t *orig, pfile_proc_t *proc)
 
       dead  = *link;
       *link = dead->link;
+      if (dead->caps) {
+        FREE(dead->caps);
+      }
       FREE(dead);
       return;
     }
@@ -1551,18 +1572,20 @@ static size_t jal_proc_strclone_passon_mask(pfile_proc_t *orig,
  *   string it receives (the clone's formal is a handle COPY; a callee that
  *   grows it through another name would leave the copy stale -- the same
  *   gate the call-site clone decision applies).  A re-flavored formal passed
- *   as an ELEMENT VIEW cannot be re-produced at all.
+ *   as an ELEMENT VIEW cannot be re-produced at all.  A fixed-width clone
+ *   (FIXED true) refuses every pass-on instead of re-routing it.
  *
  * PARAMETERS
- *   pf   : the compile
- *   orig : the procedure whose body would be duplicated
- *   mask : the caller's flavour mask
+ *   pf    : the compile
+ *   orig  : the procedure whose body would be duplicated
+ *   mask  : the caller's flavour mask
+ *   fixed : true for a fixed-width clone, false for a dynamic-string clone
  *
  * RETURN
  *   BOOLEAN_TRUE when every pass-on can be re-routed, else BOOLEAN_FALSE
  */
 static boolean_t jal_proc_strclone_passon_ok(pfile_t *pf,
-    pfile_proc_t *orig, size_t mask)
+    pfile_proc_t *orig, size_t mask, boolean_t fixed)
 {
   cmd_t cmd;
 
@@ -1589,6 +1612,9 @@ static boolean_t jal_proc_strclone_passon_ok(pfile_t *pf,
       continue;
     }
     cmask = jal_proc_strclone_passon_mask(orig, mask, cmd);
+    if (cmask && fixed) {
+      return BOOLEAN_FALSE;
+    }
     if (!cmask) {
       /* a MASKED formal passed as an element view cannot be re-produced */
       parms = cmd_brproc_params_get(cmd);
@@ -1744,7 +1770,7 @@ static boolean_t jal_proc_strclone_passon_one(pfile_t *pf,
         pfile_proc_tag_get(clone));
     return BOOLEAN_FALSE;
   }
-  cclone = jal_proc_strclone_get(pf, callee, cmask);
+  cclone = jal_proc_strclone_get(pf, callee, cmask, BOOLEAN_FALSE, 0);
   cv     = cclone ? pfile_value_find(pf, PFILE_LOG_ERR,
       pfile_proc_tag_get(cclone)) : VALUE_NONE;
   if (!cv) {
@@ -1842,6 +1868,26 @@ static boolean_t jal_proc_strclone_passon_fix(pfile_t *pf,
   return BOOLEAN_TRUE;
 }
 
+static boolean_t jal_proc_fixclone_caps_match(
+    const pfile_proc_strclone_t *node, size_t mask,
+    const variable_const_t *caps)
+{
+  size_t mi;
+
+  if (!node || !node->caps || !caps) {
+    return BOOLEAN_FALSE;
+  }
+  for (mi = 0; mi < JAL_PROC_STRCLONE_MASK_BITS; mi++) {
+    if ((mask & ((size_t) 1 << mi))
+        && (node->caps[mi] != caps[mi])) {
+      return BOOLEAN_FALSE;
+    }
+  }
+  return BOOLEAN_TRUE;
+}
+
+static unsigned jal_proc_fixclone_seq;
+
 /*
  * NAME
  *   jal_proc_strclone_get
@@ -1849,9 +1895,10 @@ static boolean_t jal_proc_strclone_passon_fix(pfile_t *pf,
  * DESCRIPTION
  *   Find or create the string-flavored clone of ORIG for the flavour MASK:
  *   a hidden procedure whose open byte-array formals named by MASK are
- *   dynamic-string handles (their hidden count member dropped), with the
- *   body DUPLICATED from the parsed block list (pfile_proc_body_dup) and
- *   re-lowered so every statement lowers through the string rules (the
+ *   dynamic-string handles (their hidden count member dropped), or, when
+ *   FIXED is true, direct fixed-width strings of the capacities in CAPS.
+ *   The body is DUPLICATED from the parsed block list (pfile_proc_body_dup)
+ *   and re-lowered so every statement lowers through the string rules (the
  *   subscript append rule, live COUNT, per-access handle re-derivation).
  *   The retired source re-parse (JALV2_FRONT_IR) is history; eligibility
  *   is the DEFINED body plus the guard flags (a forward/bodyless
@@ -1860,9 +1907,11 @@ static boolean_t jal_proc_strclone_passon_fix(pfile_t *pf,
  *   in the same variant.
  *
  * PARAMETERS
- *   pf   : the compile
- *   orig : the procedure whose clone is requested
- *   mask : the member-index bits of the formals to re-flavor
+ *   pf    : the compile
+ *   orig  : the procedure whose clone is requested
+ *   mask  : the member-index bits of the formals to re-flavor
+ *   fixed : true for a fixed-width clone, false for a dynamic-string clone
+ *   caps  : per-member fixed capacities (used only when FIXED is true)
  *
  * RETURN
  *   the clone, or PFILE_PROC_NONE when the body cannot be cloned
@@ -1870,7 +1919,7 @@ static boolean_t jal_proc_strclone_passon_fix(pfile_t *pf,
  *   back to the payload view or the refusal
  */
 static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
-    size_t mask)
+    size_t mask, boolean_t fixed, const variable_const_t *caps)
 {
   pfile_proc_t          *proc;
   pfile_proc_strclone_t *node;
@@ -1878,14 +1927,22 @@ static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
   char                  *name;
   const char            *tag;
   pfile_proc_t          *save_owner;
+  pfile_proc_t          *save_proc;
+  pfile_block_t         *save_blk;
+  pfile_proc_t          *parent;
+  pfile_block_t         *parent_blk;
+  pfile_block_t         *parent_save_blk;
+  boolean_t              entered;
   boolean_t              ok;
 
   if (!orig || (PFILE_PROC_NONE == orig)) {
     return PFILE_PROC_NONE;
   }
   for (node = orig->str_clones; node; node = node->link) {
-    if (node->mask == mask) {
-      return node->proc;
+    if ((node->mask == mask) && (node->fixed == fixed)) {
+      if (!fixed || jal_proc_fixclone_caps_match(node, mask, caps)) {
+        return node->proc;
+      }
     }
   }
   if (!jal_proc_strclone_eligible(orig)) {
@@ -1901,22 +1958,49 @@ static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
     pfile_log_syserr(pf, ENOMEM);
     return PFILE_PROC_NONE;
   }
+  if (fixed) {
+    sprintf(name, "_fixp_%s_%u", tag, jal_proc_fixclone_seq++);
+  } else {
 #if defined(__SIZEOF_SIZE_T__) && (__SIZEOF_SIZE_T__ > 4) \
     && defined(__SIZEOF_LONG__) && (__SIZEOF_LONG__ < 8)
-  /* LLP64: the mask is pointer-sized but unsigned long is 32 bits, so
-   * print both halves -- a truncated name could collide two variants */
-  sprintf(name, "_strp_%s_%08lx%08lx", tag,
-      (unsigned long) (mask >> 32),
-      (unsigned long) (mask & 0xffffffffUL));
+    /* LLP64: the mask is pointer-sized but unsigned long is 32 bits, so
+     * print both halves -- a truncated name could collide two variants */
+    sprintf(name, "_strp_%s_%08lx%08lx", tag,
+        (unsigned long) (mask >> 32),
+        (unsigned long) (mask & 0xffffffffUL));
 #else
-  sprintf(name, "_strp_%s_%lx", tag, (unsigned long) mask);
+    sprintf(name, "_strp_%s_%lx", tag, (unsigned long) mask);
 #endif
-  def = jal_proc_strclone_def(pf, orig, mask);
+  }
+  def = jal_proc_strclone_def(pf, orig, mask, fixed, caps);
   if (VARIABLE_DEF_NONE == def) {
     FREE(name);
     return PFILE_PROC_NONE;
   }
+  /* The clone belongs to the ORIGINAL procedure's scope, not to the caller's.
+   * Creating it under the caller made a nested inline procedure own the clone,
+   * so inlining that procedure later turned its direct call into an indirect
+   * one (and 12-bit has no indirect calls).  The body commands are still
+   * inserted at the call point, where the lazy-clone skip label covers them. */
+  save_proc = pfile_proc_active_get(pf);
+  save_blk  = pfile_proc_block_active_get(save_proc);
+  parent    = pfile_proc_parent_get(orig);
+  if (!parent || (PFILE_PROC_NONE == parent)) {
+    parent = pfile_proc_root_get(pf);
+  }
+  parent_blk = parent ? pfile_proc_block_root_get(parent)
+    : PFILE_BLOCK_NONE;
+  if (!parent || !parent_blk) {
+    parent    = save_proc;
+    parent_blk = save_blk;
+  }
+  parent_save_blk = pfile_proc_block_active_get(parent);
+  pfile_proc_active_set(pf, parent);
+  pfile_proc_block_active_set(parent, parent_blk);
   proc = pfile_proc_create(pf, name, def);
+  pfile_proc_block_active_set(parent, parent_save_blk);
+  pfile_proc_active_set(pf, save_proc);
+  pfile_proc_block_active_set(save_proc, save_blk);
   FREE(name);
   if (!proc) {
     return PFILE_PROC_NONE;
@@ -1928,6 +2012,21 @@ static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
   }
   node->mask       = mask;
   node->proc       = proc;
+  node->fixed      = fixed;
+  node->caps       = 0;
+  if (fixed) {
+    size_t ci;
+
+    node->caps = MALLOC(JAL_PROC_STRCLONE_MASK_BITS * sizeof(*node->caps));
+    if (!node->caps) {
+      pfile_log_syserr(pf, ENOMEM);
+      FREE(node);
+      return PFILE_PROC_NONE;
+    }
+    for (ci = 0; ci < JAL_PROC_STRCLONE_MASK_BITS; ci++) {
+      node->caps[ci] = caps ? caps[ci] : 0;
+    }
+  }
   node->link       = orig->str_clones;
   orig->str_clones = node;
 
@@ -1944,10 +2043,16 @@ static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
    * duplicated body must not recurse into creating another clone with the
    * same mask. */
   ok = BOOLEAN_FALSE;
-  if (jal_proc_strclone_passon_ok(pf, orig, mask)) {
+  entered = BOOLEAN_FALSE;
+  if (jal_proc_strclone_passon_ok(pf, orig, mask, fixed)) {
     pfile_cmd_branch_add(pf, CMD_BRANCHTYPE_GOTO, CMD_BRANCHCOND_NONE,
         pfile_proc_skip_label_get(proc), VALUE_NONE, VALUE_NONE, 0);
-    if (RESULT_OK == pfile_proc_enter(pf, pfile_proc_tag_get(proc))) {
+    parent_save_blk = pfile_proc_block_active_get(parent);
+    pfile_proc_active_set(pf, parent);
+    pfile_proc_block_active_set(parent, parent_blk);
+    entered = (boolean_t) (RESULT_OK
+        == pfile_proc_enter(pf, pfile_proc_tag_get(proc)));
+    if (entered) {
       pfile_block_enter(pf);
       pfile_proc_define(proc, def, pf);
       {
@@ -1972,23 +2077,27 @@ static pfile_proc_t *jal_proc_strclone_get(pfile_t *pf, pfile_proc_t *orig,
           cmd_t head = mark ? cmd_link_get(mark) : pfile_cmdlist_get(pf);
 
           jal_proc_strclone_tag_fix(pf, orig, head, mask);
-          ok = jal_proc_strclone_passon_fix(pf, orig, proc, mask, head,
-              pfile_cmdlist_tail_get(pf));
+          if (!fixed) {
+            ok = jal_proc_strclone_passon_fix(pf, orig, proc, mask, head,
+                pfile_cmdlist_tail_get(pf));
+          }
         }
       }
-      jal_body_owner = save_owner;
       if (ok) {
         pfile_cmd_label_add(pf, pfile_proc_exit_label_get(proc));
-        pfile_block_leave(pf);
-        pfile_proc_leave(pf);
-        pfile_cmd_label_add(pf, pfile_proc_skip_label_get(proc));
-      } else {
-        orig->clone_blocked = BOOLEAN_TRUE;
-        jal_proc_strclone_drop(orig, proc);
       }
+      pfile_block_leave(pf);
+      pfile_proc_leave(pf);
     } else {
       pfile_log(pf, PFILE_LOG_ERR,
           "cannot enter the string clone of '%s'", tag);
+    }
+    jal_body_owner = save_owner;
+    pfile_proc_active_set(pf, save_proc);
+    pfile_proc_block_active_set(save_proc, save_blk);
+    pfile_proc_block_active_set(parent, parent_save_blk);
+    pfile_cmd_label_add(pf, pfile_proc_skip_label_get(proc));
+    if (!entered || !ok) {
       orig->clone_blocked = BOOLEAN_TRUE;
       jal_proc_strclone_drop(orig, proc);
     }
@@ -2257,6 +2366,7 @@ static value_t jal_volatile_function_create(pfile_t *pf,
       pfile_proc_block_active_set(pfproc_active, pfblock_active);
       if (entered) {
         tmp = pfile_value_find(pf, PFILE_LOG_ERR, fn_name);
+        pfile_volatile_helper_note(pf);
       }
       value_release(val);
     }
@@ -2796,6 +2906,12 @@ static void jal_call_out_param_parse(pfile_t *pf, const char *ptr, variable_def_
       ; /* null body */
   }
   jal_call_formal_store_note(pf, def, ii, val, call_val);
+  if (val && value_flag_test(val, VALUE_FLAG_STRING_RAGGED_VIEW)
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_OUT)) {
+    pfile_log(pf, PFILE_LOG_ERR,
+        "a runtime-indexed ragged string is read-only and cannot be passed "
+        "to an out or in out formal");
+  }
   if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_BYREF)) {
     value_t view;
 
@@ -3260,7 +3376,7 @@ static value_t jal_call_byref_scalar_view(pfile_t *pf, value_t actual)
   return buf;
 }
 
-static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t def, size_t ii, size_t param_ct, value_t *parms, boolean_t need_ct, boolean_t need_tag, flag_t flags, value_t call_val)
+static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t def, size_t ii, size_t param_ct, value_t *parms, boolean_t need_ct, boolean_t need_tag, flag_t flags, value_t call_val, size_t *fix_mask, variable_const_t *fix_caps)
 {
   value_t val;
 
@@ -3269,9 +3385,11 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
   variable_def_t vdef;
   boolean_t      suppress_ptr_deref;
   boolean_t      opt_sentinel;
+  boolean_t      fixed_candidate;
   value_t        str_rt_len = VALUE_NONE;
   unsigned       byref_tag = 0;
 
+  fixed_candidate = BOOLEAN_FALSE;
   opt_sentinel = BOOLEAN_FALSE;
   suppress_ptr_deref = jal_formal_def_is_data_pointer_non_callable(
       def);
@@ -3322,15 +3440,108 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
       }
     }
   }
+  if (val
+      && value_flag_test(val, VALUE_FLAG_STRING_RAGGED_VIEW)
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_STRING)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_OPENARRAY)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
+    pfile_log(pf, PFILE_LOG_ERR,
+        "runtime-indexed ragged string cannot be passed to a fixed string "
+        "formal; use a constant element index");
+  }
   jal_call_formal_store_note(pf, def, ii, val, call_val);
-  if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_BYREF)) {
-    value_t view;
+  if (val && value_flag_test(val, VALUE_FLAG_STRING_RAGGED_VIEW)
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_OPENARRAY)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_STRING)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_OUT)
+      && !str_rt_len) {
+    /* a runtime-indexed ragged element is a const sub-array with no static
+     * lookup table; an open-array formal needs it staged into local RAM */
+    value_t staged;
 
-    byref_tag = jal_call_byref_tag(val);
-    view = jal_call_byref_scalar_view(pf, val);
-    if (view) {
+    str_rt_len = jal_string_const_text_len_value_get(pf, val);
+    staged = jal_string_ragged_arg_byte_array(pf, val);
+    if (staged) {
       value_release(val);
-      val = view;
+      val = staged;
+    }
+  }
+  /* A direct fixed-string actual on the 12-bit core can use a fixed-width
+   * specialization of an open byte-array formal: the 12-bit core cannot
+   * carry the pointer view for a runtime subscript, but the capacity is
+   * known from the actual.  Only read-only formals take this path; the call
+   * is re-routed to a clone whose formal is a direct STRING*N. */
+  if (val
+      && fix_mask && fix_caps
+      && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(def))
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_OPENARRAY)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_STRING)
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_IN)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_OUT)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_VOLATILE)
+      && (ii > 0) && (ii < JAL_PROC_STRCLONE_MASK_BITS)
+      && jal_string_12bit_fixed_runtime_base_p(pf, val)
+      && call_val
+      && (VARIABLE_DEF_TYPE_FUNCTION == value_type_get(call_val))) {
+    pfile_proc_t         *callee;
+    variable_def_member_t pmbr;
+    variable_def_t        pdef;
+    value_t               fval;
+    variable_t            fvar;
+    variable_const_t      cap;
+    boolean_t             read_only;
+
+    callee   = value_proc_get(call_val);
+    fval     = VALUE_NONE;
+    fvar     = VARIABLE_NONE;
+    read_only = BOOLEAN_FALSE;
+    pmbr = variable_def_member_get(def);
+    pdef = pmbr ? variable_def_member_def_get(pmbr) : VARIABLE_DEF_NONE;
+    if (callee && (PFILE_PROC_NONE != callee)
+        && jal_proc_strclone_eligible(callee)
+        && pdef
+        && (VARIABLE_DEF_TYPE_INTEGER == variable_def_type_get(pdef))
+        && (1 == variable_def_sz_get(pdef))
+        && !variable_def_flag_test(pdef, VARIABLE_DEF_FLAG_BIT)
+        && (ii <= pfile_proc_param_ct_get(callee))) {
+      fval = pfile_proc_param_get(callee, ii);
+      fvar = fval ? value_variable_get(fval) : VARIABLE_NONE;
+      if (fvar && (VARIABLE_NONE != fvar)) {
+        read_only = jal_string_formal_stored_get(callee, fvar)
+          ? BOOLEAN_FALSE : BOOLEAN_TRUE;
+      }
+    }
+    cap = (variable_const_t) value_ct_get(val);
+    if (read_only && (cap > 0)) {
+      if (value_is_const(val)) {
+        value_t cell;
+
+        cell = jal_string_stage_fixed_cell(pf, val,
+            (variable_sz_t) cap);
+        if (cell) {
+          value_release(val);
+          val             = cell;
+          fixed_candidate = BOOLEAN_TRUE;
+        }
+      } else {
+        fixed_candidate = BOOLEAN_TRUE;
+      }
+      if (fixed_candidate) {
+        *fix_mask |= ((size_t) 1 << ii);
+        fix_caps[ii] = cap;
+      }
+    }
+  }
+  if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_BYREF)) {
+    byref_tag = jal_call_byref_tag(val);
+    if (!fixed_candidate) {
+      value_t view;
+
+      view = jal_call_byref_scalar_view(pf, val);
+      if (view) {
+        value_release(val);
+        val = view;
+      }
     }
   }
   /* Optional-formal empty-string sentinel: `report("")` on a
@@ -3404,7 +3615,8 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
    * cannot view the heap) the call is refused instead of falling back to the
    * snapshot.  Value array formals (e.g. `byte in str[]`) keep the
    * snapshot. */
-  if (val
+  if (!fixed_candidate
+      && val
       && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(def))
       && (value_dflag_test(val, VARIABLE_DEF_FLAG_STRING)
           || jal_string_pointer_is(val))) {
@@ -3669,6 +3881,12 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
       }
     }
   }
+  if (val && value_flag_test(val, VALUE_FLAG_STRING_RAGGED_VIEW)
+      && !str_rt_len) {
+    /* a ragged constant element's length is its text, not the max
+     * capacity of the view: pass the text length as the hidden count */
+    str_rt_len = jal_string_const_text_len_value_get(pf, val);
+  }
   if (parms && (ii < param_ct)) {
     parms[ii] = val;
     if (val && need_ct && !opt_sentinel) {
@@ -3921,6 +4139,76 @@ static value_t jal_parse_task_core_after(pfile_t *pf, value_t core)
   return jal_parse_task_core_expr(pf);
 }
 
+/* Rebuild a call's parameter array for a clone that dropped the hidden
+ * count/tag members of the masked open-array formals.  This is the fixed
+ * (12-bit) counterpart of the in-line rebuild in jal_parse_call_impl; the
+ * mask names the pointer members of CALLEE's definition. */
+static boolean_t jal_call_clone_rebuild_fixed(pfile_t *pf,
+    pfile_proc_t *callee, pfile_proc_t *clone, size_t mask,
+    size_t param_ct, value_t **pparms, value_t **pput_parms,
+    size_t *pkept, size_t *pclone_ct)
+{
+  value_t *parms;
+  value_t *put_parms;
+  value_t *nparms;
+  value_t *nput;
+  size_t   clone_ct;
+  size_t   ci;
+  size_t   kept;
+
+  parms     = *pparms;
+  put_parms = *pput_parms;
+  clone_ct  = pfile_proc_param_ct_get(clone);
+  if (!clone_ct) {
+    clone_ct = 1;
+  }
+  nparms = CALLOC(clone_ct, sizeof(*nparms));
+  nput   = CALLOC(clone_ct, sizeof(*nput));
+  if (!nparms || !nput) {
+    FREE(nparms);
+    FREE(nput);
+    pfile_log_syserr(pf, ENOMEM);
+    return BOOLEAN_FALSE;
+  }
+  for (ci = 0, kept = 0; (ci < param_ct) && (kept < clone_ct); ci++) {
+    boolean_t drop;
+
+    drop = BOOLEAN_FALSE;
+    if (((ci + 1) < JAL_PROC_STRCLONE_MASK_BITS)
+        && (mask & ((size_t) 1 << (ci + 1)))) {
+      drop = BOOLEAN_TRUE;
+    } else if (((ci + 2) < JAL_PROC_STRCLONE_MASK_BITS)
+        && (mask & ((size_t) 1 << (ci + 2)))
+        && jal_proc_strclone_member_byref(callee, ci + 2)) {
+      drop = BOOLEAN_TRUE;
+    }
+    if ((0 == ci) || (parms[ci] && !drop)) {
+      nparms[kept]  = parms[ci];
+      nput[kept]    = put_parms[ci];
+      kept++;
+      parms[ci]     = VALUE_NONE;
+      put_parms[ci] = VALUE_NONE;
+    }
+  }
+  for (ci = 0; ci < param_ct; ci++) {
+    if (parms[ci]) {
+      value_release(parms[ci]);
+      parms[ci] = VALUE_NONE;
+    }
+    if (put_parms[ci]) {
+      value_release(put_parms[ci]);
+      put_parms[ci] = VALUE_NONE;
+    }
+  }
+  FREE(parms);
+  FREE(put_parms);
+  *pparms      = nparms;
+  *pput_parms  = nput;
+  *pkept       = kept;
+  *pclone_ct   = clone_ct;
+  return BOOLEAN_TRUE;
+}
+
 /* the shared body of jal_parse_call; `core` carries the optional
  * `_task_start core(...)` clause (VALUE_NONE for every other call) */
 static value_t jal_parse_call_impl(pfile_t *pf, value_t call_val,
@@ -3937,7 +4225,13 @@ static value_t jal_parse_call_impl(pfile_t *pf, value_t call_val,
   const char           *param_close;
   size_t                ii;
   size_t                clone_mask = 0;
+  size_t                fix_mask = 0;
+  size_t                fi;
+  variable_const_t      fix_caps[JAL_PROC_STRCLONE_MASK_BITS];
 
+  for (fi = 0; fi < JAL_PROC_STRCLONE_MASK_BITS; fi++) {
+    fix_caps[fi] = 0;
+  }
   is_put = flags & JAL_PARSE_CALL_FLAG_PUT;
   assert((VALUE_NONE == call_val)
       || (VARIABLE_DEF_TYPE_FUNCTION == value_type_get(call_val))
@@ -4104,7 +4398,7 @@ static value_t jal_parse_call_impl(pfile_t *pf, value_t call_val,
                 put_parms, need_ct, need_tag, call_val, &clone_mask);
           } else {
             jal_call_in_param_parse(pf, ptr, def, ii, param_ct, parms,
-                need_ct, need_tag, flags, call_val);
+                need_ct, need_tag, flags, call_val, &fix_mask, fix_caps);
           }
         }
       }
@@ -4114,7 +4408,49 @@ static value_t jal_parse_call_impl(pfile_t *pf, value_t call_val,
       }
     }
   }
-  if (clone_mask) {
+  if (fix_mask) {
+    pfile_proc_t *callee;
+    pfile_proc_t *clone;
+    value_t       cv;
+    size_t        kept;
+    size_t        clone_ct;
+
+    callee = PFILE_PROC_NONE;
+    clone  = PFILE_PROC_NONE;
+    if (clone_mask) {
+      pfile_log(pf, PFILE_LOG_ERR,
+          "cannot combine fixed-width and dynamic string formals in one call");
+      call_val = VALUE_NONE;
+    } else {
+      if (call_val
+          && (VARIABLE_DEF_TYPE_FUNCTION == value_type_get(call_val))) {
+        callee = value_proc_get(call_val);
+      }
+      if (callee && (PFILE_PROC_NONE != callee)) {
+        clone = jal_proc_strclone_get(pf, callee, fix_mask, BOOLEAN_TRUE,
+            fix_caps);
+      }
+      if (clone && (PFILE_PROC_NONE != clone)) {
+        cv = pfile_value_find(pf, PFILE_LOG_ERR,
+            pfile_proc_tag_get(clone));
+        if (cv) {
+          call_val = cv;
+        }
+        if (jal_call_clone_rebuild_fixed(pf, callee, clone, fix_mask,
+            param_ct, &parms, &put_parms, &kept, &clone_ct)) {
+          param_ct = clone_ct;
+          ii       = kept;
+        } else {
+          call_val = VALUE_NONE;
+        }
+      } else {
+        pfile_log(pf, PFILE_LOG_ERR,
+            "cannot create the fixed-width string clone of '%s'",
+            callee ? pfile_proc_tag_get(callee) : "?");
+        call_val = VALUE_NONE;
+      }
+    }
+  } else if (clone_mask) {
     /* one or more out/in-out formals are clone candidates: re-route the
      * call to the clone variant for this flavour mask and REBUILD the
      * parameter array -- the clone's def dropped the hidden count member
@@ -4134,7 +4470,7 @@ static value_t jal_parse_call_impl(pfile_t *pf, value_t call_val,
       callee = value_proc_get(call_val);
     }
     if (callee && (PFILE_PROC_NONE != callee)) {
-      clone = jal_proc_strclone_get(pf, callee, clone_mask);
+      clone = jal_proc_strclone_get(pf, callee, clone_mask, BOOLEAN_FALSE, 0);
     }
     if (clone && (PFILE_PROC_NONE != clone)) {
       cv = pfile_value_find(pf, PFILE_LOG_ERR, pfile_proc_tag_get(clone));

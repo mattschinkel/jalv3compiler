@@ -30,8 +30,8 @@
 include regression_16f18857_device
 include regression
 
-var string[16] _fx_s
-var string[8]  _fx_t
+var string*16 _fx_s
+var string*8  _fx_t
 var volatile byte _fx_p1 = 0
 var volatile byte _fx_p2 = 0
 var volatile byte _fx_p3 = 0

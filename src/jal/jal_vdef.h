@@ -22,6 +22,7 @@ void jal_parse_var_common(pfile_t *pf, const pfile_pos_t *start,
 void jal_parse_var(pfile_t *pf, const pfile_pos_t *start);
 void jal_parse_const(pfile_t *pf, const pfile_pos_t *start);
 variable_def_t jal_vdef_get(pfile_t *pf, flag_t flags);
+variable_def_t jal_string_fixed_type_alloc(pfile_t *pf, variable_ct_t cap);
 variable_t jal_parse_var_alias(pfile_t *pf);
 void jal_parse_record(pfile_t *pf, const pfile_pos_t *start);
 

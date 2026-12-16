@@ -40,7 +40,8 @@ p IS value          -- p now points at value</codeblock>
       <p>The target must have the same signature as the pointee: a scalar
       pointee (<codeph>AS VAR BYTE</codeph>) takes a variable of that type, an
       element of it, or a scalar pseudo-variable; a pointer-to-array takes an
-      array of that shape; a STRING pointee takes a dynamic string. A
+      array of that shape; a STRING pointee takes a dynamic string, and a
+      <codeph>STRING*N</codeph> pointee a fixed string of that capacity. A
       scalar pointee is never bound to a whole array or to a dynamic string: a
       dynamic string is a handle into the heap, so a <codeph>VAR BYTE</codeph>
       pointer cannot address its characters -- use <codeph>str[i]</codeph> or
@@ -145,6 +146,11 @@ VAR POINTER p AS VAR STRING
 p IS text
 p = "abc"
 p = p &amp; "XY"</codeblock>
+
+      <p>A pointer to a fixed string uses the width on the pointee:
+      <codeph>VAR POINTER q AS VAR STRING*16</codeph> points at a 16-byte fixed
+      string (<codeph>q IS fixture</codeph>); <codeph>q[i]</codeph> is the
+      i-th character, and <codeph>q = "text"</codeph> writes through it.</p>
     </section>
 
     <section>

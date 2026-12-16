@@ -328,6 +328,8 @@ void        pfile_include_process(pfile_t *pf, size_t fname_sz,
 
 void        pfile_codegen_disable(pfile_t *pf, boolean_t disable);
 boolean_t   pfile_codegen_disable_get(const pfile_t *pf);
+void        pfile_volatile_helper_note(pfile_t *pf);
+boolean_t   pfile_volatile_helper_p(const pfile_t *pf);
 
 void        pfile_pos_get(pfile_t *pf, pfile_pos_t *pos);
 void        pfile_statement_start_set(pfile_t *pf, const pfile_pos_t *pos);

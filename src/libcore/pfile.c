@@ -224,6 +224,7 @@ result_t pfile_open(pfile_t **dst,
     pf->statement_start.src = 0;
     pf->statement_start.line = 0;
     pf->codegen_disable = 0;
+    pf->volatile_helper = BOOLEAN_FALSE;
     pf->cmd_head    = CMD_NONE;
     pf->cmd_tail    = CMD_NONE;
     pf->cmd_cursor  = CMD_NONE;
@@ -5321,6 +5322,18 @@ void        pfile_codegen_disable(pfile_t *pf, boolean_t disable)
 boolean_t   pfile_codegen_disable_get(const pfile_t *pf)
 {
   return pf->codegen_disable != 0;
+}
+
+void pfile_volatile_helper_note(pfile_t *pf)
+{
+  if (pf) {
+    pf->volatile_helper = BOOLEAN_TRUE;
+  }
+}
+
+boolean_t pfile_volatile_helper_p(const pfile_t *pf)
+{
+  return (pf && pf->volatile_helper) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
 }
 
 void pfile_statement_start_set(pfile_t *pf, const pfile_pos_t *pos)

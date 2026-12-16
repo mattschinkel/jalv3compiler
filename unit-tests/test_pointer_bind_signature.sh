@@ -6,7 +6,7 @@
 #   - a SCALAR pointee (`as var byte`) takes a `var byte` variable, an
 #     element of that type, or a scalar pseudo-variable ('get/'put);
 #   - an ARRAY pointee (`as var byte[N]`) takes an array of that shape;
-#   - a STRING pointee (`as var string`, `as var string[N]`) takes a
+#   - a STRING pointee (`as var string`, `as var string*N`) takes a
 #     dynamic or fixed string of that shape.
 # Before this, the check compared a scalar pointee with the source's
 # ELEMENT, so `var pointer p as var byte` accepted a `var string`, a
@@ -29,7 +29,7 @@ pragma target clock 20_000_000
 pragma target string_heap_size 15
 include strings_dynamic
 var string v_dyn
-var string v_fixed[8]
+var string*8 v_fixed
 var byte v_byte
 var word v_word
 var byte v_arr[4]
@@ -40,7 +40,7 @@ var pointer p_b as var byte
 var pointer p_b2 as var byte
 var pointer p_w as var word
 var pointer p_s as var string
-var pointer p_sf as var string[8]
+var pointer p_sf as var string*8
 var pointer p_a as var byte[4]
 var pointer p_ca as const byte[4]
 var pointer p_wa as var word[4]
@@ -103,7 +103,7 @@ p_b2 is p_b')"
 expect_ok "as var byte[4] <- byte[4]"    "$(mk ok_array 'p_a is v_arr')"
 expect_ok "as const byte[4] <- const"    "$(mk ok_carray 'p_ca is v_tbl')"
 expect_ok "as var string <- dynamic"     "$(mk ok_dstr 'p_s is v_dyn')"
-expect_ok "as var string[8] <- fixed"    "$(mk ok_fstr 'p_sf is v_fixed')"
+expect_ok "as var string*8 <- fixed"    "$(mk ok_fstr 'p_sf is v_fixed')"
 expect_ok "byte record field"            "$(mk ok_rec 'p_b is v_eye.bfield')"
 
 # --- refused: an array/string is not a variable of the pointee signature ----

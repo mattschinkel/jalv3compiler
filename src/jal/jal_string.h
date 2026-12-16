@@ -13,11 +13,36 @@
 #include "../libcore/pfile.h"
 
 boolean_t jal_string_is_dynamic(value_t val);
-/* Report (once per compile) that this target core cannot host strings.
- * Every string entry point calls it; on a 12-bit core the diagnostic keeps
- * codegen from running, so the user sees one error instead of a page of
- * resolver failures. */
+/* Report (once per compile) that this target core cannot host the dynamic
+ * (heap) string type.  Every string entry point calls it; on a 12-bit core
+ * the diagnostic keeps codegen from running, so the user sees one error
+ * instead of a page of resolver failures. */
 void      jal_string_core_gate(pfile_t *pf);
+/* Report (once per compile) that a run-time string operation (assignment,
+ * comparison, concatenation, casts, built-ins) needs indirect addressing
+ * or the const table, which a 12-bit core does not have. */
+void      jal_string_core_op_gate(pfile_t *pf);
+/* ragged constant string arrays: the packed text blob, the const offset
+ * table and the per-element exact strings are built once at the declaration;
+ * a constant index keeps the exact capacity, a runtime index reads the table
+ * and yields a runtime-length view (baseofs into the blob) */
+typedef struct jal_string_ragged_info_ {
+  variable_t      blob;     /* packed texts; shorter elements NUL-ended */
+  variable_t      table;    /* const element-offset table */
+  variable_t     *elems;    /* per-element exact const strings (static) */
+  size_t         *offs;     /* byte offset of each element in the blob */
+  size_t          ct;       /* element count */
+  size_t          entry_sz; /* offset table entry width (1, 2 or 4) */
+  variable_def_t  view_def; /* max-capacity fixed-string def (runtime) */
+} jal_string_ragged_info_t;
+boolean_t jal_string_ragged_array_p(value_t val);
+void      jal_string_ragged_register(pfile_t *pf, variable_t var,
+              const jal_string_ragged_info_t *info);
+value_t   jal_string_ragged_element_get(pfile_t *pf, value_t val,
+              value_t index);
+/* stage a ragged runtime view into a local byte array for an open-array
+ * formal (the byref view of a const sub-array has no static table) */
+value_t   jal_string_ragged_arg_byte_array(pfile_t *pf, value_t src);
 /* Validate a `const _string_heap_size = ...` initializer BEFORE it is
  * stored in its declared type (a word constant would already be truncated
  * to 16 bits, hiding 65599 -> 63). Returns FALSE after one diagnostic and
@@ -59,6 +84,10 @@ boolean_t jal_string_runtime_ensure(pfile_t *pf);
 variable_def_t jal_string_dynamic_def_alloc(pfile_t *pf);
 variable_def_t jal_string_const_def_alloc(pfile_t *pf);
 value_t jal_string_length_value_get(pfile_t *pf, value_t val);
+/* the text length (up to the first zero) of a fixed or constant string; an
+ * all-constant source folds, a const-array element with a runtime index
+ * scans at run time */
+value_t jal_string_const_text_len_value_get(pfile_t *pf, value_t val);
 value_t jal_string_arg_byte_array(pfile_t *pf, value_t src);
 boolean_t jal_string_assignment_emit(pfile_t *pf, value_t dst, value_t src);
 void      jal_string_handle_zero_emit(pfile_t *pf, value_t str);
@@ -73,6 +102,18 @@ boolean_t jal_string_store_outline_emit(pfile_t *pf, value_t dst,
     value_t src);
 boolean_t jal_string_subscript_write_emit(pfile_t *pf, value_t dst,
     value_t src);
+/* the target is the 12-bit PIC core (cached) */
+boolean_t jal_string_core_is_12bit(pfile_t *pf);
+/* fixed-string runtime character indexing (12-bit direct dispatch) */
+boolean_t jal_string_fixed_index_p(value_t val);
+boolean_t jal_string_12bit_fixed_runtime_base_p(pfile_t *pf, value_t val);
+value_t   jal_string_12bit_fixed_index_read_emit(pfile_t *pf, value_t elem);
+boolean_t jal_string_12bit_fixed_index_write_emit(pfile_t *pf, value_t dst,
+    value_t src);
+value_t   jal_string_12bit_fixed_index_read_pair_emit(pfile_t *pf,
+    value_t base, value_t idx);
+boolean_t jal_string_12bit_fixed_index_write_pair_emit(pfile_t *pf,
+    value_t base, value_t idx, value_t src);
 /* heap string, directly (`var string s`) or through a data pointer
  * (`var pointer p as var string`) */
 boolean_t jal_string_pointer_is(value_t val);
@@ -85,8 +126,8 @@ boolean_t jal_string_char_literal_is(value_t val);
  * into dynamic-string formals. Returns the assigned cell or
  * VALUE_NONE. */
 value_t jal_string_stage_source_cell(pfile_t *pf, value_t src);
-/* Stage a CONST string source into a compiler `var string[cap]` cell
- * for a FIXED-string formal (string[N] in s) -- literal actuals whose
+/* Stage a CONST string source into a compiler `var string*cap` cell
+ * for a FIXED-string formal (string*N in s) -- literal actuals whose
  * char-count def cannot match the capacity def. Over-capacity literals
  * are a compile error. Returns the cell value or VALUE_NONE. */
 value_t jal_string_stage_fixed_cell(pfile_t *pf, value_t src,

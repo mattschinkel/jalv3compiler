@@ -1,12 +1,14 @@
 -- ----------------------------------------------------------------------------
--- Title: PIC12F509 gpsim — 12-bit core on a second device file
+-- Title: PIC12F509 gpsim — 12-bit core, arithmetic and fixed-string formals
 -- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
 -- Compiler: JALv2
 --
 -- Description:
---    Flow, arithmetic wrap, a constant-index bit array and a value-returning
---    procedure on PIC12F509 (41 bytes of RAM), i.e. the 12-bit codegen on a
---    device file other than 12F508.
+--    Flow, arithmetic wrap, a constant-index bit array, a value-returning
+--    procedure and fixed-width string formals on PIC12F509 (41 bytes of RAM),
+--    i.e. the 12-bit codegen on a device file other than 12F508.  The string
+--    part exercises a direct fixed-string formal, a comparison on the formal,
+--    write-through to the actual, and a staged literal actual.
 --
 -- @gpsim_validate begin
 -- steps: 200000
@@ -17,6 +19,8 @@
 -- expect byte v_r_math 44
 -- expect byte v_r_bit 1
 -- expect byte v_r_proc 42
+-- expect byte v_r_str 15
+-- expect byte v_r_idx 107
 -- @gpsim_validate end
 -- ----------------------------------------------------------------------------
 
@@ -29,10 +33,33 @@ end function
 var bit flags[8]
 var byte i
 var byte n
+var string*4 s = "a" & "bc"
 var volatile byte r_flow = 0
 var volatile byte r_math = 0
 var volatile byte r_bit = 0
 var volatile byte r_proc = 0
+var volatile byte r_str = 0
+var volatile byte r_idx = 0
+
+procedure _set(string*4 in out a) is
+   a = "xyz"
+   if a == "xyz" then
+      r_str = 1
+   end if
+end procedure
+
+procedure _check(string*4 in a) is
+   if a == "abc" then
+      r_str = r_str + 4
+   end if
+end procedure
+
+procedure _ridx(string*4 in a) is
+   var byte j
+   for 4 using j loop
+      r_idx = r_idx + a[j]
+   end loop
+end procedure
 
 n = 0
 for 5 using i loop
@@ -50,6 +77,16 @@ if flags[3] & flags[5] then
 end if
 
 r_proc = _twice(21)         -- 42
+
+_set(s)
+if s == "xyz" then
+   r_str = r_str + 2
+end if
+_check("abc")
+if s == "xyz" then
+   r_str = r_str + 8
+end if
+_ridx(s)
 
 forever loop
 end loop

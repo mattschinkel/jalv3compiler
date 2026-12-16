@@ -1,0 +1,62 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC12F509 gpsim — direct fixed-string operations on a 12-bit core
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    A fixed string is a byte array at a known address, so the 12-bit core
+--    supports its direct operations: a compile-time chain initialiser, direct
+--    assignment from a const or fixed variable, equality/inequality by text
+--    (including a comparison with two constant operands), fixed-string array
+--    elements with constant indices, and all-constant chains.  This witness drives each path at run time; runtime character
+--    indexing and open-array formals remain indirect and are pinned in
+--    unit-tests/test_pic12_strings.sh.
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- checkpoint_verify: off
+-- (no `include regression`: its pinned GPRs do not exist on a 12-bit part)
+-- expect byte v_r_init 1
+-- expect byte v_r_const 3
+-- expect byte v_r_var 1
+-- expect byte v_r_arr 1
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_12f509_device
+
+var string*4 s = "a" & "bc"
+var string*4 t = "xyz"
+const string*3 c = "o" & "ne"
+var string*4 arr[2] = {"one","two"}
+var volatile byte r_init = 0
+var volatile byte r_const = 0
+var volatile byte r_var = 0
+var volatile byte r_arr = 0
+
+if (COUNT(s) == 4) & (s[1] == byte("b")) & (s == "abc") then
+   r_init = 1
+end if
+
+s = c
+if (s == "one") & (s == c) & (s != t) then
+   r_const = 1
+end if
+if c == "one" then
+   r_const = r_const + 2
+end if
+
+s = t
+if (s == "xyz") & (s == t) & (s != c) then
+   r_var = 1
+end if
+
+arr[0] = "abc"
+arr[1] = c
+if (arr[0] == "abc") & (arr[1] == "one") & (arr[0] != arr[1]) then
+   r_arr = 1
+end if
+
+forever loop
+end loop

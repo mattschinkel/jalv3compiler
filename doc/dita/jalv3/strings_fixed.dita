@@ -7,41 +7,111 @@
   <body>
     <p>A fixed-capacity string stores up to N characters in N bytes of data
     memory. It is a byte array of that size carrying the string type: no
-    length field, no heap, and usable on every target.</p>
+    length field, no heap, and usable on every target. The capacity is a
+    width on the <codeph>STRING</codeph> type, like <codeph>BYTE*3</codeph>
+    for a three-byte value.</p>
 
-    <codeblock>VAR STRING[16] name = "text"
-VAR STRING[8] tag</codeblock>
+    <codeblock>VAR STRING*16 name = "text"
+VAR STRING*8 tag</codeblock>
 
-    <p>The bracketed value is the capacity in bytes and must be a constant
-    expression. A shorter initializer or assignment is zero-filled up to the
-    full capacity, so the first example's name holds "text" followed by
-    twelve zero bytes; the characters can be inspected with the ordinary
-    subscript syntax.</p>
+    <p>The value after <codeph>*</codeph> is the capacity in bytes and must
+    be a constant expression. A shorter initializer or assignment is
+    zero-filled up to the full capacity, so the first example's name holds
+    "text" followed by twelve zero bytes; the characters can be inspected
+    with the ordinary subscript syntax.</p>
 
-    <codeblock>VAR STRING[16] name = "abc"
+    <codeblock>VAR STRING*16 name = "abc"
 VAR BYTE first = name[0]          -- 'a'
 VAR BYTE after = name[3]          -- 0</codeblock>
 
-    <p>COUNT on a fixed-capacity string is the declared capacity, not the
-    current text length: COUNT(name) is 16 above, whatever the contents.
-    Initializers and assignments zero-fill the unused bytes, so the text ends
-    at the first zero byte; use the dynamic string type described in
-    <xref href="strings_dynamic.dita"/> when the length must vary at run
-    time.</p>
+    <p>COUNT on a fixed-capacity <codeph>VAR</codeph> string is the declared
+    capacity, not the current text length: COUNT(name) is 16 above, whatever
+    the contents. Initializers and assignments zero-fill the unused bytes, so
+    the text ends at the first zero byte; use the dynamic string type
+    described in <xref href="strings_dynamic.dita"/> when the length must
+    vary at run time. For a constant string COUNT is the number of
+    characters in its text.</p>
+
+    <section>
+      <title>Arrays of strings</title>
+
+      <p>Brackets after a name are array dimensions, the same rule as for
+      every other JAL array. A bare <codeph>STRING</codeph> element is a
+      dynamic string handle; a <codeph>STRING*N</codeph> element is a fixed
+      string of capacity N:</p>
+
+      <codeblock>VAR STRING   names[4]        -- array of 4 dynamic strings
+VAR STRING*16 tags[4]       -- array of 4 fixed strings, 16 bytes each
+VAR STRING*16 grid[3][8]    -- 3 by 8 array of fixed strings</codeblock>
+
+      <p><codeph>COUNT(names)</codeph> is the number of elements (4);
+      <codeph>COUNT(names[0])</codeph> is the length of that dynamic
+      string, and <codeph>names[0]</codeph> can be assigned, compared and
+      passed like any other dynamic string. <codeph>tags[0]</codeph> is a
+      fixed string of capacity 16. An open-array formal
+      <codeph>STRING IN names[]</codeph> takes an array of dynamic string
+      handles.</p>
+
+      <p>A <codeph>{...}</codeph> initializer also turns a string
+      declaration into an array; the list supplies the element count:</p>
+
+      <codeblock>VAR STRING   names = {"alpha","beta"}   -- array of 2 dynamic strings
+VAR STRING*8 tags = {"one","two"}        -- array of 2 fixed strings
+CONST STRING labels = {"abc","def","ghijkl"}</codeblock>
+
+      <p>A constant string array written without a width takes its element
+      capacities from the elements themselves. When every element has the
+      same length the array is an ordinary homogeneous array of that capacity.
+      When the lengths differ the array is ragged: each element is stored as
+      its own exact-capacity constant string (no padding), so a constant
+      element index keeps its per-element type: <codeph>labels[0]</codeph> is
+      a <codeph>STRING*3</codeph> and <codeph>labels[2]</codeph> a
+      <codeph>STRING*6</codeph>. A runtime element index is supported on
+      targets with indirect or const-table reads: the compiler places the
+      texts in a packed program-memory blob (an element shorter than the
+      longest is followed by a zero byte; the longest is bounded by the
+      maximum capacity) and an offset table, and <codeph>labels[i]</codeph>
+      is a runtime-length read-only view. <codeph>COUNT(labels[i])</codeph>
+      is that element's text length, and passing <codeph>labels[i]</codeph> to
+      an open byte-array formal (for example <codeph>print_string</codeph>)
+      works; the content is staged into a temporary byte buffer because the
+      formal is a by-reference array view. A fixed <codeph>STRING*N</codeph>
+      formal still needs a constant index so its capacity is known
+      statically, and passing the view to an <codeph>out</codeph> or
+      <codeph>in out</codeph> formal is a diagnostic because the view is
+      read-only. <codeph>COUNT(labels)</codeph> is the array element count
+      (3), <codeph>COUNT(labels[0])</codeph> is 3 and
+      <codeph>COUNT(labels[2])</codeph> is 6. A ragged constant array has no
+      whole-value meaning: using it unindexed (for example passing the array
+      itself to a formal) is a diagnostic. The 12-bit cores have no indirect
+      or const-table reads and accept only a constant element index. An
+      explicit width still forms the homogeneous array and every literal must
+      match it exactly: <codeph>CONST STRING*3 name[3] = {"abc","def","ghijkl"}</codeph>
+      is an error because "ghijkl" is six characters.</p>
+    </section>
+
+    <section>
+      <title>Constants</title>
+
+      <p>A constant string is exactly its text: <codeph>CONST STRING c =
+      "abc"</codeph> has capacity 3 and <codeph>COUNT(c)</codeph> is 3.
+      An optional width on a constant must match the text length: a
+      <codeph>CONST STRING*3 c = "abc"</codeph> is accepted, while
+      <codeph>CONST STRING*8 c = "abc"</codeph> is a compile-time error.
+      Constants are never zero padded; use a <codeph>VAR STRING*8</codeph>
+      when a padded capacity is wanted.</p>
+    </section>
 
     <p>An initializer takes a <codeph>&amp;</codeph> chain as well:
-    <codeph>VAR STRING[8] s = "a" &amp; 5</codeph> and a constant
-    <codeph>CONST STRING[8] c = "ab" &amp; "cd"</codeph> (an all-constant
-    chain folds at compile time), and the open form
-    <codeph>VAR STRING[] s = "a" &amp; "b"</codeph> takes its capacity from
-    the folded text. A fixed-capacity string used as a concatenation operand
+    <codeph>VAR STRING*8 s = "a" &amp; 5</codeph>; an all-constant chain folds
+    at compile time. A fixed-capacity string used as a concatenation operand
     contributes its text up to the first zero byte, not its capacity, and a
     chain of fixed-capacity strings needs no
     <codeph>string_heap_size</codeph> pragma.</p>
 
     <p>Two fixed-capacity strings compare by their text, not by their
-    declared capacities: a <codeph>STRING[8]</codeph> and a
-    <codeph>STRING[4]</codeph> that both hold "ab" compare equal, and a
+    declared capacities: a <codeph>STRING*8</codeph> and a
+    <codeph>STRING*4</codeph> that both hold "ab" compare equal, and a
     shorter zero-padded string is not "longer" than a tight one.</p>
 
     <p>A value that is too long behaves differently for the two write forms.
@@ -57,7 +127,7 @@ VAR BYTE after = name[3]          -- 0</codeblock>
     to the capacity, and any length up to the capacity compiles. A longer
     literal is a compile-time error that names the two lengths.</p>
 
-    <codeblock>PROCEDURE send(STRING[16] IN s) IS ... END PROCEDURE
+    <codeblock>PROCEDURE send(STRING*16 IN s) IS ... END PROCEDURE
 
 send("hello")                       -- staged, zero-padded
 send("0123456789ABCDEF")            -- exactly 16 characters</codeblock>
@@ -65,5 +135,27 @@ send("0123456789ABCDEF")            -- exactly 16 characters</codeblock>
     <note>Fixed-capacity strings are not heap objects, so they never allocate
     or fail for lack of heap space. A too-long value is reported through
     _string_error as described above.</note>
+
+    <note>On the 12-bit PIC10/PIC12 core a fixed string is a static byte
+    array. Declaration, constant initialisation (including constant chains and
+    an array of fixed strings), <codeph>COUNT</codeph>, constant subscripts,
+    direct assignment and equality/inequality of fixed strings, all-constant
+    concatenation, fixed-width string formals (including staged literal
+    actuals), and runtime character indexing of a direct fixed string work. A
+    runtime character index uses a byte, word, or bit value and is emitted as
+    a constant-address dispatch over the string's capacity. An index outside
+    the capacity reads 0, leaves a write unchanged, and sets
+    <codeph>_string_error</codeph> to <codeph>string_error_range</codeph>. A
+    read-only open byte-array formal whose body uses <codeph>COUNT</codeph>
+    and character subscripts (for example <codeph>print_string</codeph>)
+    accepts a direct fixed-string actual: the call is specialized to a
+    fixed-width string formal for that capacity. Open-array formals outside
+    that read-only COUNT/character-subscript pattern (including OUT or IN OUT
+    formals, formals written through, whole-string uses, and plain byte-array
+    actuals), pointer formals, a runtime element index into an array of
+    strings, runtime-length concatenation, and numeric conversion still need
+    indirect addressing and are rejected with a diagnostic or the back end's
+    no-indirect error. Dynamic <codeph>STRING</codeph> remains
+    unsupported.</note>
   </body>
 </topic>

@@ -6,7 +6,7 @@
 --
 -- Description:
 --    `const string S = "literal"` is a compile-time flash string (the
---    sized `const string[N]` semantics with size from the literal);
+--    sized `const string*N` semantics with size from the literal);
 --    previously it mis-routed into the dynamic-string machinery and
 --    demanded a heap (and an error-recovery path asserted). Checks:
 --    COUNT folds, [i] reads flash, ==, declaration-initialize a heap

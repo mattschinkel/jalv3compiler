@@ -40,7 +40,7 @@
           </row>
 
           <row>
-            <entry>fixed-capacity string[N]</entry>
+            <entry>fixed-capacity string*N</entry>
 
             <entry>the capacity N</entry>
           </row>

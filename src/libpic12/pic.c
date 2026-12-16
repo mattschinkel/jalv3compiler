@@ -4496,7 +4496,8 @@ void pic_code_preamble(pfile_t *pf)
         || lbl_pic_lookup
         || pfile_flag_test(pf, PFILE_FLAG_BOOT_LONG_START)
         || pic_intrinsics_exist(pf)
-        || pic_chunk_walk_helpers_exist())) {
+        || pic_chunk_walk_helpers_exist()
+        || (pic_is_12bit(pf) && pfile_volatile_helper_p(pf)))) {
         if (!pic_is_16bit(pf)) {
           if (pic_is_14bit_hybrid(pf)) {
             pic_code_t code;

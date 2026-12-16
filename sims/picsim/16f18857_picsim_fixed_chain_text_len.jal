@@ -5,7 +5,7 @@
 -- Compiler: JALv2
 --
 -- Description:
---    `d = "x" & s & "y"` where `s` is `var string[8] = "ab"` must copy the
+--    `d = "x" & s & "y"` where `s` is `var string*8 = "ab"` must copy the
 --    two text bytes of `s`, not its capacity.  The dynamic result must be
 --    "xaby" (COUNT 4).  Before the fix the chain resolver took the array
 --    count (8), so the result was "x" & "ab" & six zeros & "y" (COUNT 10)
@@ -35,7 +35,7 @@ include regression
 pragma target string_heap_size 80
 include strings_dynamic
 
-var string[8] s = "ab"
+var string*8 s = "ab"
 var string d
 var volatile byte n = 0
 var volatile byte b0 = 0

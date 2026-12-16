@@ -1,0 +1,52 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC18F4620 gpsim — inline wrapper around a dynamic-string clone
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- @gpsim_validate begin
+-- steps: 400000
+-- frequency_hz: auto
+-- expect byte v__check_step 1
+-- expect byte v_r 5
+-- expect byte v_c 3
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+-- A pragma-inline body that calls a procedure with a dynamic-string actual
+-- creates a lazy string clone.  The inlined body must not duplicate the
+-- clone's nested procedure segment, and the clone must stay in the original
+-- procedure's scope so the direct call survives the inlining.
+
+include regression_18f4620_device
+include regression
+pragma target string_heap_size 64
+include strings_dynamic
+
+var string s
+var volatile byte r = 0
+var volatile byte c = 0
+
+procedure bump(byte in out x[], byte in k, byte in v) is
+   x[k] = v
+end procedure
+
+procedure wrapper() is
+   pragma inline
+   bump(s, 0, 5)
+end procedure
+
+procedure run() is
+   regression_begin_run()
+   s = "abc"
+   wrapper()
+   r = s[0]
+   c = COUNT(s)
+   if (r == 5) & (c == 3) then
+      regression_checkpoint()
+   end if
+end procedure
+
+run()
+
+forever loop
+end loop

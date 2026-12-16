@@ -68,6 +68,9 @@ struct pfile_ {
                                   /* this is needed by JAL because the   */
                                   /* IF statement is used as both IF and */
                                   /* a preprocessor statement            */
+  boolean_t       volatile_helper; /* a volatile get/put helper was
+                                     synthesized (12-bit reset-vector
+                                     placement needs a jump to main)      */
 
   cmd_t           cmd_head;       /* list of commands          */
   cmd_t           cmd_tail;

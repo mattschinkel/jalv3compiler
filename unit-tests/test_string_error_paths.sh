@@ -127,7 +127,7 @@ if 5 == \"ab\" then
 s = \"x\"
 end if" "cannot compare a string with a non-string value"
 check eq_fixed_int "$HEAP
-var string[8] fx
+var string*8 fx
 fx = \"x\"
 if fx == 5 then
 s = \"x\"
@@ -153,7 +153,7 @@ var byte a[4] = \"abcd\"
 var byte b
 b = a[idx]" "string value cannot be used as a subscript"
 check subscript_fixed "$HEAP
-var string[8] fx
+var string*8 fx
 fx = \"a\"
 var byte a[4] = \"abcd\"
 var byte b
@@ -417,7 +417,7 @@ if s == \"x\" then
 s = \"y\"
 end if"
 check_ok ok_dynamic_fixed "$HEAP
-var string[8] fx
+var string*8 fx
 fx = \"x\"
 if s == fx then
 s = \"y\"

@@ -1,0 +1,61 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC12F509 gpsim — fixed-string overflow semantics on a 12-bit core
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    Fixed-string assignment copies what fits and sets _string_error when the
+--    source text is longer than the destination capacity; an all-constant
+--    concatenation whose result does not fit leaves the destination unchanged
+--    and sets _string_error.  A successful assignment clears that byte.  The
+--    witness checks the error cell, the unchanged concatenation destination,
+--    the truncated assignment destination, and a variable source that is too
+--    long for its destination.
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- checkpoint_verify: off
+-- (no `include regression`: its pinned GPRs do not exist on a 12-bit part)
+-- expect byte v_e0 0
+-- expect byte v_e1 2
+-- expect byte v_e2 2
+-- expect byte v_e3 2
+-- expect byte v_s3a 0
+-- expect byte v_s3b 100
+-- expect byte v_small1 98
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_12f509_device
+
+var string*4 s = "abc"
+var string*2 small = "ab"
+var volatile byte e0 = 0
+var volatile byte e1 = 0
+var volatile byte e2 = 0
+var volatile byte e3 = 0
+var volatile byte s3a = 0
+var volatile byte s3b = 0
+var volatile byte small1 = 0
+
+s = "a" & "bc"
+e0 = _string_error
+s = "abc" & "def"
+e1 = _string_error
+s3a = s[3]
+s = "abc"
+e0 = _string_error
+s = "abcdef"
+e2 = _string_error
+s3b = s[3]
+s = "abc"
+e0 = _string_error
+small = s
+e3 = _string_error
+small1 = small[1]
+s = "abc"
+e0 = _string_error
+
+forever loop
+end loop

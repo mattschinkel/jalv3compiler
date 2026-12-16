@@ -1220,14 +1220,14 @@ boolean_t pfile_expr_string_fix(pfile_t *pf, value_t val)
   if (value_is_array(val)
     && value_is_string(val)) {
     /* Heap `var string`: one array member with ct = 3×index width (header +
-     * payload). Not the lowered literal / fixed `string[N]` shape where this
+     * payload). Not the lowered literal / fixed `string*N` shape where this
      * hack resolves char vs string; dereferencing would strip the string def
      * and `value_ct_get` != 1 was wrongly rejected (e.g. `p is dyn_string`). */
     if (value_dflag_test(val,
         VARIABLE_DEF_FLAG_STRING | VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
       return BOOLEAN_TRUE;
     }
-    /* Fixed `string[N]` (STRING only): multi-element array is never the
+    /* Fixed `string*N` (STRING only): multi-element array is never the
      * char-vs-string literal ambiguity this routine resolves; ct>1 must not
      * error (e.g. RHS of `pointer is fixed_string` before assign lowering). */
     if (value_dflag_test(val, VARIABLE_DEF_FLAG_STRING)

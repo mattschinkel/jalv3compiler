@@ -1,0 +1,35 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC12F509 gpsim — library print_string with fixed-string actuals
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- checkpoint_verify: off
+-- expect byte v_r_lit 99
+-- expect byte v_r_var 122
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+-- The library print_string has a volatile byte out device and an open-array
+-- string formal.  A call with a fixed string specializes the string formal to
+-- a fixed-width clone: the literal is staged and the variable actual is passed
+-- directly.  Both calls use the same device actual, so the synthesized volatile
+-- device accessor is shared and the 12-bit reset vector jumps over it.
+
+include regression_12f509_device
+include print
+
+var string*3 s = "xyz"
+var volatile byte dev = 0
+var volatile byte r_lit = 0
+var volatile byte r_var = 0
+
+print_string(dev, "abc")
+r_lit = dev
+print_string(dev, s)
+r_var = dev
+
+forever loop
+end loop

@@ -17,14 +17,19 @@
 #include "pf_proca.h"
 #include "cmdarray.h"
 /* a lazily created string-flavored clone of a procedure: the mask names the
- * open-array formals that are re-flavoured as dynamic-string handles (bit n
- * is member n of the procedure definition), so one procedure can have one
- * variant per flavour signature it is actually called with */
+ * open-array formals that are re-flavoured as dynamic-string handles or, for
+ * a fixed clone, as direct fixed-width strings (bit n is member n of the
+ * procedure definition), so one procedure can have one variant per flavour
+ * signature it is actually called with */
 typedef struct pfile_proc_strclone_ pfile_proc_strclone_t;
 struct pfile_proc_strclone_ {
   pfile_proc_strclone_t *link;
   struct pfile_proc_    *proc;
   size_t                 mask;
+  boolean_t              fixed; /* masked open-array formals are fixed-width
+                                   strings (12-bit) rather than dynamic
+                                   handles */
+  variable_const_t      *caps;  /* fixed clone: capacity per definition member */
 };
 
 /* note: a procedure is simply something callable with

@@ -1,0 +1,76 @@
+-- ------------------------------------------------------
+-- Title: ESP32 QEMU body — arrays of strings
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    ESP32: `string*N` fixed widths, an array of dynamic handles
+--    (`var string names[2]`) and an array of fixed strings (`string*8 tags[2]`),
+--    with element assignment, COUNT, text comparison and a character read.
+--
+-- @sim_validate begin
+-- duration_s: 20.0
+-- machine: esp32
+-- expect byte v_ok 1
+-- expect byte v__e32_rlen 12
+-- expect word_le v__e32_rfirst 300
+-- expect byte v__e32_rcnt 3
+-- expect byte v__e32_rdir 12
+-- @sim_validate end
+-- ------------------------------------------------------
+
+include regression_esp32_device
+include regression_esp32
+
+pragma target string_heap_size 64
+pragma string index byte
+include strings_dynamic
+
+var string names[2]
+var string*8 tags[2]
+var string*16 fixed
+const string labels = {"abc","def","ghijkl"}
+var volatile byte ok = 0
+var volatile byte _e32_rlen
+var volatile word _e32_rfirst
+var volatile byte _e32_rcnt
+var volatile byte _e32_rdir
+var volatile byte _e32_rloop
+
+procedure _e32_rnote(byref in s[]) is
+   _e32_rlen = _e32_rlen + byte(COUNT(s))
+   _e32_rfirst = _e32_rfirst + word(s[0])
+   _e32_rcnt = _e32_rcnt + 1
+end procedure
+
+names[0] = "alpha"
+names[1] = "beta"
+tags[0] = "one"
+tags[1] = "two"
+fixed = "fixed text"
+
+if (COUNT(names) == 2) & (COUNT(names[0]) == 5) & (names[1][0] == byte("b")) then
+   if (COUNT(tags) == 2) & (COUNT(tags[0]) == 8) & (tags[1] == "two") then
+      if (COUNT(fixed) == 16) & (fixed == "fixed text") then
+         if (names[0] == "alpha") & (tags[0] == "one") then
+            ok = 1
+         end if
+      end if
+   end if
+end if
+
+_e32_rlen = 0
+_e32_rfirst = 0
+_e32_rcnt = 0
+_e32_rdir = 0
+for COUNT(labels) using _e32_rloop loop
+   _e32_rnote(labels[_e32_rloop])
+   _e32_rdir = _e32_rdir + byte(COUNT(labels[_e32_rloop]))
+end loop
+if (_e32_rlen != 12) | (_e32_rfirst != 300) | (_e32_rcnt != 3) | (_e32_rdir != 12) then
+   ok = 0
+end if
+
+forever loop
+end loop

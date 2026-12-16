@@ -956,8 +956,11 @@ boolean_t pic_dst_backs_pointer_storage(value_t dst)
     if (em && VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(em)) {
       return BOOLEAN_TRUE;
     }
-    /* Folded `var pointer const byte p[N]`: outer ARRAY, inner ARRAY(pointee). */
-    if (em && VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(em)) {
+    /* Folded `var pointer const byte p[N]`: outer ARRAY, inner ARRAY(pointee).
+     * An array of strings is also an array of arrays (fixed strings and
+     * dynamic handles are arrays), but it does not back a pointer slot. */
+    if (em && VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(em)
+        && !variable_def_flag_test(em, VARIABLE_DEF_FLAG_STRING)) {
       return BOOLEAN_TRUE;
     }
   }
@@ -1087,7 +1090,8 @@ boolean_t pic_try_bind_array_to_pointer_slot(pfile_t *pf, value_t dst,
       em  = mbr ? variable_def_member_def_get(mbr) : VARIABLE_DEF_NONE;
       if (em && VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(em)) {
         ptr_slot = value_alloc(vbind);
-      } else if (em && VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(em)) {
+      } else if (em && VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(em)
+          && !variable_def_flag_test(em, VARIABLE_DEF_FLAG_STRING)) {
         ptr_slot = value_alloc(vbind);
       }
     }

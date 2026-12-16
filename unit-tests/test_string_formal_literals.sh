@@ -65,12 +65,12 @@ end loop
 EOF
 expect_ok "optional-string default + omitted arg" "$WORK/od.jal"
 
-# FIXED-string formal: literal actuals stage into a var string[N] cell
+# FIXED-string formal: literal actuals stage into a var string*N cell
 for lit in '""' '"hello"' '"0123456789abcdef"'; do
 cat > "$WORK/flit.jal" << EOF
 include 16f1825
 pragma target clock 20_000_000
-procedure p(string[16] in s) is
+procedure p(string*16 in s) is
 end procedure
 p($lit)
 forever loop
@@ -83,7 +83,7 @@ done
 cat > "$WORK/fover.jal" << 'EOF'
 include 16f1825
 pragma target clock 20_000_000
-procedure p(string[16] in s) is
+procedure p(string*16 in s) is
 end procedure
 p("0123456789abcdefg")
 forever loop
@@ -102,8 +102,8 @@ fi
 cat > "$WORK/fvar.jal" << 'EOF'
 include 16f1825
 pragma target clock 20_000_000
-var string[16] m
-procedure p(string[16] in s) is
+var string*16 m
+procedure p(string*16 in s) is
 end procedure
 p(m)
 forever loop

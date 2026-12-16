@@ -14,7 +14,7 @@ of low-level hardware programming. Its syntax is loosely based on Pascal.
   arrays of pointers, `WHEREIS` address-of, passing variables by
   reference through pointer formals
 - **Dynamic strings** — `var string` with a compacting heap and `&`
-  concatenation, plus fixed-size `var string[N]` with well-defined
+  concatenation, plus fixed-size `var string*N` and arrays of strings with well-defined
   overflow behavior
 - **Bit arrays** (`var bit flags[32]`) and **multidimensional
   arrays**

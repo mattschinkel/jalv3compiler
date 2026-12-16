@@ -5,10 +5,14 @@
   <title>Dynamic strings and the string heap</title>
 
   <body>
-    <p>A dynamic string, declared with VAR STRING and no capacity, is a handle
+    <p>A dynamic string, declared with VAR STRING and no width, is a handle
     to storage in a compiler-managed heap. Its contents may grow, shrink, and
-    be concatenated at run time. Dynamic strings are supported on every
-    target, but they need a heap whose size is fixed at compile time.</p>
+    be concatenated at run time. Dynamic strings are supported on the 14-bit
+    and wider targets (PIC14, PIC18, PIC32 and ESP32), but they need a heap
+    whose size is fixed at compile time. The 12-bit PIC10/PIC12 core has no
+    indirect addressing or const table, so it supports only fixed
+    <codeph>STRING*N</codeph> strings; see
+    <xref href="strings_fixed.dita"/>.</p>
 
     <p>The heap size is set with <codeph>pragma target string_heap_size
     &lt;bytes&gt;</codeph>. It must appear before the first dynamic string and
@@ -78,7 +82,7 @@ print_string(serial_data, "t=" &amp; src)</codeblock>
       <p>A parenthesized expression can stand as a chain or assignment
       operand: <codeph>s = 5 &amp; (t)</codeph>,
       <codeph>s = (n + 1) &amp; "x"</codeph> and
-      <codeph>VAR STRING[8] s = (5 &amp; "a")</codeph> all take the value
+      <codeph>VAR STRING*8 s = (5 &amp; "a")</codeph> all take the value
       between the parentheses as one operand (a string, or a number to
       render).</p>
     </section>

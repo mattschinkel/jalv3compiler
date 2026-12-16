@@ -5,7 +5,7 @@
 -- Compiler: JALv2
 --
 -- Description:
---    PIC32: fixed string[N] + flash const table
+--    PIC32: fixed string*N + flash const table
 --
 -- Notes:
 --    ./bin/jalv3-x86-64 -s 'lib;tests' tests/pic32/32mx270f256b_fixed_string.jal
@@ -35,8 +35,8 @@ var volatile byte rh = 0
 
 const byte tbl[4] = {10, 20, 30, 40}
 var byte ix = 2
-var string[8] s
-var string[8] t
+var string*8 s
+var string*8 t
 
 s = "abc"
 if s[0] == 97 then

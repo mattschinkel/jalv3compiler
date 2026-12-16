@@ -182,5 +182,11 @@ END IF</codeblock>
 
     <p>Finally, BIT and BYTE are distinct, so defining a value of BIT*24 is
     not the same as defining a value of BYTE*3!</p>
+
+    <p>The width specifier on STRING is the fixed capacity:
+    <codeph>STRING*16</codeph> is a 16-byte fixed string and a bare
+    <codeph>STRING</codeph> is a dynamic handle; <codeph>STRING*16
+    tags[4]</codeph> is an array of four fixed strings. See
+    <xref href="strings_fixed.dita"/>.</p>
   </body>
 </topic>

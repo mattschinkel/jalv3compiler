@@ -5,10 +5,15 @@
   <title>Strings</title>
 
   <body>
-    <p>JAL has two string types. A fixed-capacity string reserves a known
-    number of bytes in data memory and needs no run-time support. A dynamic
-    string is a handle into a compiler-managed heap and may grow and shrink at
-    run time. Both are described in this chapter.</p>
+    <p>JAL has two string types. A fixed-capacity string (<codeph>STRING*N</codeph>)
+    reserves a known number of bytes in data memory and needs no run-time
+    support. A dynamic string (<codeph>STRING</codeph> with no width) is a
+    handle into a compiler-managed heap and may grow and shrink at run time.
+    Brackets after a name are array dimensions, so <codeph>STRING names[4]</codeph>
+    is an array of four dynamic strings and <codeph>STRING*16 tags[4]</codeph>
+    an array of four fixed strings; a <codeph>{...}</codeph> initializer on a
+    string declaration also makes it an array, with the list supplying the
+    element count. Both are described in this chapter.</p>
 
     <p>String literals are described in
     <xref href="string_literals.dita"/>; the <codeph>&amp;</codeph>

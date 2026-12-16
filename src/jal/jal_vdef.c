@@ -341,6 +341,156 @@ void jal_variable_info_cleanup(jal_variable_info_t *inf)
   variable_release(inf->master);
 }
 
+/* `string*N`: the fixed-capacity string type.  It is the byte array of N
+ * elements carrying the string flag -- the same shape the old `string[N]`
+ * built -- so the remaining string machinery is unchanged. */
+variable_def_t jal_string_fixed_type_alloc(pfile_t *pf,
+    variable_ct_t cap)
+{
+  variable_def_t byte_def;
+  variable_def_t arr_def;
+
+  if (!cap) {
+    pfile_log(pf, PFILE_LOG_ERR,
+        "a fixed string needs a capacity of at least one byte");
+    return VARIABLE_DEF_NONE;
+  }
+  byte_def = variable_def_alloc("string", VARIABLE_DEF_TYPE_INTEGER,
+      VARIABLE_DEF_FLAG_STRING, 1);
+  arr_def = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY,
+      VARIABLE_DEF_FLAG_STRING, 0);
+  if (!byte_def || !arr_def
+      || (RESULT_OK != variable_def_member_add(arr_def, 0, byte_def, cap))) {
+    if (byte_def) {
+      variable_def_free(byte_def);
+    }
+    if (arr_def) {
+      variable_def_free(arr_def);
+    }
+    return VARIABLE_DEF_NONE;
+  }
+  return arr_def;
+}
+
+/* TRUE for the bare `string` type (the dynamic handle, before any width or
+ * array dimension is applied). */
+static boolean_t jal_vdef_is_bare_string(const variable_def_t vdef)
+{
+  return vdef
+      && variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING)
+      && !variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING_DYNAMIC)
+      && (VARIABLE_DEF_TYPE_INTEGER == variable_def_type_get(vdef))
+      && (1 == variable_def_sz_get(vdef));
+}
+
+/* TRUE for an array whose elements are dynamic string handles
+ * (`var string names[4]`).  A fixed-string array (`string*8 tags[4]`) and
+ * a byte array are not. */
+static boolean_t jal_vdef_is_dynamic_string_array(const variable_def_t vdef)
+{
+  variable_def_member_t mbr;
+  variable_def_t        elem;
+
+  if (!vdef || (VARIABLE_DEF_TYPE_ARRAY != variable_def_type_get(vdef))) {
+    return BOOLEAN_FALSE;
+  }
+  mbr  = variable_def_member_get(vdef);
+  elem = mbr ? variable_def_member_def_get(mbr) : VARIABLE_DEF_NONE;
+  return elem && variable_def_flag_test(elem,
+      VARIABLE_DEF_FLAG_STRING | VARIABLE_DEF_FLAG_STRING_DYNAMIC);
+}
+
+/* TRUE for the bare dynamic-string handle value itself (`var string s`),
+ * not an array of handles. */
+static boolean_t jal_vdef_is_dynamic_handle_scalar(const variable_def_t vdef)
+{
+  return vdef
+      && (VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(vdef))
+      && variable_def_flag_test(vdef,
+          VARIABLE_DEF_FLAG_STRING | VARIABLE_DEF_FLAG_STRING_DYNAMIC);
+}
+
+/* TRUE for the fixed-capacity string value itself (`string*N s`). */
+static boolean_t jal_vdef_is_fixed_string_scalar(const variable_def_t vdef)
+{
+  variable_def_member_t mbr;
+
+  if (!vdef || (VARIABLE_DEF_TYPE_ARRAY != variable_def_type_get(vdef))
+      || !variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING)
+      || variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
+    return BOOLEAN_FALSE;
+  }
+  mbr = variable_def_member_get(vdef);
+  return mbr && (VARIABLE_CT_UNKNOWN != variable_def_member_ct_get(mbr));
+}
+
+/* TRUE for a bare `const string` value (open, sized from its text). */
+static boolean_t jal_vdef_is_open_const_string_scalar(
+    const variable_def_t vdef)
+{
+  variable_def_member_t mbr;
+
+  if (!vdef || (VARIABLE_DEF_TYPE_ARRAY != variable_def_type_get(vdef))
+      || !variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING)
+      || variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
+    return BOOLEAN_FALSE;
+  }
+  mbr = variable_def_member_get(vdef);
+  return mbr && (VARIABLE_CT_UNKNOWN == variable_def_member_ct_get(mbr));
+}
+
+/* TRUE for `const string name[]` / `name[N]` before the initializer has
+ * sized the element: an array of unsized one-byte string elements. */
+static boolean_t jal_vdef_is_const_string_bare_array(
+    const variable_def_t vdef)
+{
+  variable_def_member_t mbr;
+  variable_def_t        elem;
+
+  if (!vdef || (VARIABLE_DEF_TYPE_ARRAY != variable_def_type_get(vdef))
+      || variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING)) {
+    return BOOLEAN_FALSE;
+  }
+  mbr  = variable_def_member_get(vdef);
+  elem = mbr ? variable_def_member_def_get(mbr) : VARIABLE_DEF_NONE;
+  return elem
+      && variable_def_flag_test(elem, VARIABLE_DEF_FLAG_STRING)
+      && !variable_def_flag_test(elem, VARIABLE_DEF_FLAG_STRING_DYNAMIC)
+      && (VARIABLE_DEF_TYPE_INTEGER == variable_def_type_get(elem))
+      && (1 == variable_def_sz_get(elem));
+}
+
+/* the i-th handle of a dynamic string array as a value (its def, with the
+ * byte offset in baseofs) */
+static value_t jal_vdef_string_array_element(pfile_t *pf, value_t arr,
+    size_t index)
+{
+  value_t       elem;
+  variable_sz_t sz;
+  value_t       ofs;
+
+  elem = value_clone(arr);
+  if (!elem) {
+    return VALUE_NONE;
+  }
+  value_dereference(elem);
+  if (!variable_def_flag_test(value_def_get(elem),
+        VARIABLE_DEF_FLAG_STRING | VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
+    value_release(elem);
+    return VALUE_NONE;
+  }
+  sz  = value_sz_get(elem);
+  ofs = pfile_constant_get(pf,
+      (variable_const_t) (index * (size_t) sz), VARIABLE_DEF_NONE);
+  if (!ofs) {
+    value_release(elem);
+    return VALUE_NONE;
+  }
+  value_baseofs_set(elem, ofs);
+  value_release(ofs);
+  return elem;
+}
+
 /* this looks for byte[*n] or other base definition */
 variable_def_t jal_vdef_get(pfile_t *pf, flag_t flags)
 {
@@ -351,11 +501,10 @@ variable_def_t jal_vdef_get(pfile_t *pf, flag_t flags)
 
   if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "string")) {
     /* every string TOKEN declaration passes here -- `var string',
-     * `string[N]', `pointer as string', string formals -- so this is the
-     * declaration-side half of the 12-bit gate (jal_string.c covers the
-     * runtime).  The def is still built: the parse must stay in step, and
-     * the parse-time error alone keeps codegen from running. */
-    jal_string_core_gate(pf);
+     * `string*N', `pointer as string', string formals.  A width makes a
+     * fixed string (allowed on the 12-bit core as a static array); the
+     * bare, non-constant type is the dynamic handle and is gated below
+     * once the width choice is known. */
     vdef = variable_def_alloc("string", VARIABLE_DEF_TYPE_INTEGER,
         VARIABLE_DEF_FLAG_STRING, 1);
   } else {
@@ -402,6 +551,16 @@ variable_def_t jal_vdef_get(pfile_t *pf, flag_t flags)
       if (val) {
         if (!value_is_const(val)) {
           pfile_log(pf, PFILE_LOG_ERR, "constant expected");
+        } else if (variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING)) {
+          /* `string*N`: N is the fixed capacity, not a scalar width */
+          variable_def_t fdef;
+
+          fdef = jal_string_fixed_type_alloc(pf,
+              (variable_ct_t) value_const_get(val));
+          if (fdef) {
+            variable_def_free(vdef);
+            vdef = fdef;
+          }
         } else {
           variable_def_type_t type;
 
@@ -418,6 +577,15 @@ variable_def_t jal_vdef_get(pfile_t *pf, flag_t flags)
         value_release(val);
       }
     }
+  }
+  if (variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING)
+      && !variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING_DYNAMIC)
+      && !(flags & VARIABLE_DEF_FLAG_CONST)
+      && (VARIABLE_DEF_TYPE_INTEGER == variable_def_type_get(vdef))
+      && (1 == variable_def_sz_get(vdef))) {
+    /* the bare, non-constant `string` type is the dynamic handle; a fixed
+     * `string*N` (and a constant) is permitted on the 12-bit core */
+    jal_string_core_gate(pf);
   }
   return vdef;
 }
@@ -1189,6 +1357,39 @@ static value_t jal_parse_array_init(pfile_t *pf, variable_def_t def)
     }
     for ( ; ; ) {
       pf_token_get(pf, PF_TOKEN_NEXT);
+      {
+        /* `const string*N name[...] = {...}`: a constant string is exactly
+         * its text, so a literal element must have length N */
+        if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_CONST)
+            && variable_def_flag_test(mbr_def, VARIABLE_DEF_FLAG_STRING)
+            && !variable_def_flag_test(mbr_def,
+                 VARIABLE_DEF_FLAG_STRING_DYNAMIC)
+            && (VARIABLE_DEF_TYPE_ARRAY
+                 == variable_def_type_get(mbr_def))) {
+          const char           *lit;
+          size_t                lit_len;
+          variable_def_member_t embr;
+          variable_ct_t         ecap;
+
+          lit = pf_token_get(pf, PF_TOKEN_CURRENT);
+          if (lit && ('"' == *lit)) {
+            lit++;
+            lit_len = pf_token_sz_get(pf) - 1;
+            if (lit_len && ('"' == lit[lit_len - 1])) {
+              lit_len--;
+            }
+            embr = variable_def_member_get(mbr_def);
+            ecap = embr ? variable_def_member_ct_get(embr) : 0U;
+            if ((VARIABLE_CT_UNKNOWN != ecap)
+                && (lit_len != (size_t) ecap)) {
+              pfile_log(pf, PFILE_LOG_ERR,
+                  "constant string length %u does not match its "
+                  "declared width %u",
+                  (unsigned) lit_len, (unsigned) ecap);
+            }
+          }
+        }
+      }
       stval = jal_parse_init(pf, mbr_def);
       {
         value_t cval;
@@ -1468,9 +1669,11 @@ static value_t jal_parse_struct_init(pfile_t *pf, variable_def_t def)
   return stval;
 }
 
-/* Fit a folded/const string value to a declared STRING[N] def: build a
+/* Fit a folded string value to a declared fixed-capacity def: build a
  * const array with the target definition and copy the text bytes into it
- * (zero padded), so the caller's aggregate assign sees matching defs. */
+ * (zero padded for a variable; a constant's width has already been checked
+ * to equal its text length), so the caller's aggregate assign sees matching
+ * defs. */
 static value_t jal_string_init_fit(pfile_t *pf, variable_def_t def,
     value_t val)
 {
@@ -1536,7 +1739,7 @@ static value_t jal_parse_init(pfile_t *pf, variable_def_t def)
       variable_def_free(iddef);
     }
     /* A STRING initializer may continue as a `&` chain: the literal is
-     * the first item (`var string[8] s = "a" & 5`).  The chain takes
+     * the first item (`var string*8 s = "a" & 5`).  The chain takes
      * ownership of `val` (and frees it on failure). */
     if (val
       && variable_def_flag_test(def, VARIABLE_DEF_FLAG_STRING)
@@ -1882,8 +2085,18 @@ static void jal_variable_def_dimension_apply(pfile_t *pf,
           inf->vdef, ct))) {
     return;
   }
-  adef = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY,
-      inf->def_flags, 0);
+  {
+    flag_t aflags;
+
+    aflags = inf->def_flags;
+    /* an array OF strings is not itself a string: the element keeps its
+     * STRING/DYNAMIC flags, the outer array does not */
+    if (variable_def_flag_test(inf->vdef, VARIABLE_DEF_FLAG_STRING)) {
+      aflags &= ~(VARIABLE_DEF_FLAG_STRING
+          | VARIABLE_DEF_FLAG_STRING_DYNAMIC);
+    }
+    adef = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY, aflags, 0);
+  }
   if (!adef) {
     pfile_log_syserr(pf, ENOMEM);
     return;
@@ -1913,8 +2126,9 @@ static void jal_variable_def_dimensions_apply(pfile_t *pf,
   }
 }
 
-/* Normalize `string` / `string[N]` pointee defs to match `var string` /
- * `var string[N]` (see `jal_parse_var_common`). */
+/* Normalize the bare `string` pointee to the dynamic handle type, matching
+ * `var string`.  A `string*N` pointee is already the fixed type and passes
+ * through unchanged. */
 static variable_def_t jal_pointer_string_pointee_finalize(pfile_t *pf,
     variable_def_t elem, boolean_t pointee_const)
 {
@@ -1925,60 +2139,449 @@ static variable_def_t jal_pointer_string_pointee_finalize(pfile_t *pf,
       || variable_def_flag_test(elem, VARIABLE_DEF_FLAG_BIT)) {
     return elem;
   }
-  {
-    variable_ct_t  s_dims[8];
-    size_t         s_dim_ct;
-    variable_ct_t  s_dim;
-    jal_variable_info_t s_inf;
+  if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "[")) {
+    variable_ct_t s_dim;
 
-    s_dim_ct = 0;
     while (jal_parse_name_dimension(pf, &s_dim)) {
-      if (s_dim_ct < COUNT(s_dims)) {
-        s_dims[s_dim_ct++] = s_dim;
-      } else {
-        pfile_log(pf, PFILE_LOG_ERR, "too many string dimensions");
-      }
+      ; /* consume the old capacity bracket */
     }
-    if (s_dim_ct) {
-      size_t di;
+    pfile_log(pf, PFILE_LOG_ERR,
+        "string capacity is written `string*N`; "
+        "array dimensions go after the name");
+    variable_def_free(elem);
+    return VARIABLE_DEF_NONE;
+  }
+  if (pointee_const) {
+    pfile_log(pf, PFILE_LOG_ERR,
+        "const string pointee requires a fixed capacity `string*N`");
+    variable_def_free(elem);
+    return VARIABLE_DEF_NONE;
+  }
+  {
+    variable_def_t dyn;
 
-      for (di = 0; di < s_dim_ct; di++) {
-        if (VARIABLE_CT_UNKNOWN == s_dims[di]) {
-          pfile_log(pf, PFILE_LOG_ERR,
-              "open dimension '[]' is not valid for a string pointee");
-        }
-      }
-      jal_variable_info_init(&s_inf);
-      s_inf.vdef = elem;
-      s_inf.def_flags = variable_def_flags_get_all(elem);
-      jal_variable_def_dimensions_apply(pf, &s_inf, s_dims, s_dim_ct,
-          BOOLEAN_FALSE);
-      return s_inf.vdef;
+    dyn = jal_string_dynamic_def_alloc(pf);
+    variable_def_free(elem);
+    if (dyn) {
+      (void) jal_string_runtime_ensure(pf);
     }
-    if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "[")) {
-      pfile_log(pf, PFILE_LOG_ERR,
-          "invalid or incomplete string pointee dimension "
-          "(expected constant [N] after 'string')");
-      variable_def_free(elem);
-      return VARIABLE_DEF_NONE;
-    }
-    if (pointee_const) {
-      pfile_log(pf, PFILE_LOG_ERR,
-          "const string pointee requires a fixed capacity [N]");
-      variable_def_free(elem);
-      return VARIABLE_DEF_NONE;
-    }
-    {
-      variable_def_t dyn;
+    return dyn;
+  }
+}
 
-      dyn = jal_string_dynamic_def_alloc(pf);
-      variable_def_free(elem);
-      if (dyn) {
-        (void) jal_string_runtime_ensure(pf);
-      }
-      return dyn;
+/* Turn a scalar string declaration into an array of strings: the initializer
+ * list supplies the element count when the type has no dimension. */
+static void jal_vdef_wrap_string_array(pfile_t *pf,
+    jal_variable_info_t *inf)
+{
+  flag_t         aflags;
+  variable_def_t adef;
+
+  aflags = inf->def_flags;
+  if (variable_def_flag_test(inf->vdef, VARIABLE_DEF_FLAG_STRING)) {
+    aflags &= ~(VARIABLE_DEF_FLAG_STRING
+        | VARIABLE_DEF_FLAG_STRING_DYNAMIC);
+  }
+  adef = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY, aflags, 0);
+  if (!adef) {
+    pfile_log_syserr(pf, ENOMEM);
+    return;
+  }
+  if (RESULT_OK != variable_def_member_add(adef, 0, inf->vdef,
+      VARIABLE_CT_UNKNOWN)) {
+    variable_def_free(adef);
+    pfile_log_syserr(pf, ENOMEM);
+    return;
+  }
+  inf->vdef = adef;
+}
+
+/* free the compiler-owned bookkeeping of a ragged-array build (the
+ * per-element variable list and the offset list); the blob/table variables
+ * and the max-capacity view def belong to the pfile and are released with
+ * it */
+static void jal_vdef_ragged_info_release(jal_string_ragged_info_t *info)
+{
+  /* the max-capacity view def is a compiler def and is released by
+   * variable_def_ugly_hack_cleanup at pfile close; only the bookkeeping
+   * arrays belong to this build */
+  FREE(info->elems);
+  info->elems = 0;
+  FREE(info->offs);
+  info->offs = 0;
+}
+
+/* allocate a named const integer-array variable of the given element width */
+static variable_t jal_vdef_const_array_var_alloc(pfile_t *pf,
+    const char *prefix, size_t elem_sz, size_t ct)
+{
+  static unsigned seq;
+  char            name[64];
+  variable_def_t  elem_def;
+  variable_def_t  arr_def;
+  variable_t      var;
+  result_t        rc;
+
+  elem_def = variable_def_alloc(0, VARIABLE_DEF_TYPE_INTEGER,
+      VARIABLE_DEF_FLAG_CONST, (variable_sz_t) elem_sz);
+  arr_def = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY,
+      VARIABLE_DEF_FLAG_CONST, 0);
+  if (!elem_def || !arr_def
+      || (RESULT_OK != variable_def_member_add(arr_def, 0, elem_def,
+            (variable_ct_t) ct))) {
+    if (elem_def) {
+      variable_def_free(elem_def);
+    }
+    if (arr_def) {
+      variable_def_free(arr_def);
+    }
+    pfile_log_syserr(pf, ENOMEM);
+    return VARIABLE_NONE;
+  }
+  sprintf(name, "%s%u", prefix, ++seq);
+  var = VARIABLE_NONE;
+  rc = pfile_variable_alloc(pf, PFILE_VARIABLE_ALLOC_GLOBAL, name,
+      arr_def, VARIABLE_NONE, &var);
+  if (RESULT_OK != rc) {
+    variable_def_free(arr_def);
+    return VARIABLE_NONE;
+  }
+  return var;
+}
+
+/* build the packed blob, the const offset table, the max-capacity runtime
+ * view def and the per-element exact-variable list for a ragged constant
+ * string array */
+static boolean_t jal_vdef_ragged_build(pfile_t *pf,
+    jal_string_ragged_info_t *info, value_t *vals, size_t used_ct,
+    size_t max_len)
+{
+  size_t          ii;
+  size_t          jj;
+  size_t          blob_len;
+  size_t          entry_sz;
+  variable_t      blob_var;
+  variable_t      table_var;
+  variable_def_t  edef;
+  variable_def_t  mdef;
+  variable_def_t  vdefb;
+  variable_def_t  vdefa;
+  variable_def_member_t mbr;
+
+  info->ct    = used_ct;
+  info->offs  = MALLOC(sizeof(*info->offs) * used_ct);
+  info->elems = MALLOC(sizeof(*info->elems) * used_ct);
+  if (!info->offs || !info->elems) {
+    pfile_log_syserr(pf, ENOMEM);
+    jal_vdef_ragged_info_release(info);
+    return BOOLEAN_FALSE;
+  }
+  memset(info->elems, 0, sizeof(*info->elems) * used_ct);
+  blob_len = 0;
+  for (ii = 0; ii < used_ct; ii++) {
+    size_t len;
+
+    len = (size_t) value_sz_get(vals[ii]);
+    info->offs[ii] = blob_len;
+    blob_len += len;
+    if (len < max_len) {
+      blob_len += 1U;
     }
   }
+  for (ii = 0; ii < used_ct; ii++) {
+    info->elems[ii] = value_variable_get(vals[ii]);
+  }
+  /* the runtime view is a read-only window into the const blob: its type
+   * must carry CONST so a read is a ROM lookup, not a banked data access */
+  vdefb = variable_def_alloc("string", VARIABLE_DEF_TYPE_INTEGER,
+      VARIABLE_DEF_FLAG_STRING | VARIABLE_DEF_FLAG_CONST, 1);
+  vdefa = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY,
+      VARIABLE_DEF_FLAG_STRING | VARIABLE_DEF_FLAG_CONST, 0);
+  if (!vdefb || !vdefa
+      || (RESULT_OK != variable_def_member_add(vdefa, 0, vdefb,
+            (variable_ct_t) max_len))) {
+    if (vdefb) {
+      variable_def_free(vdefb);
+    }
+    if (vdefa) {
+      variable_def_free(vdefa);
+    }
+    jal_vdef_ragged_info_release(info);
+    return BOOLEAN_FALSE;
+  }
+  info->view_def = vdefa;
+  entry_sz = (blob_len <= 255U) ? 1U : ((blob_len <= 65535U) ? 2U : 4U);
+  info->entry_sz = entry_sz;
+  blob_var = jal_vdef_const_array_var_alloc(pf, "_string_ragged_blob",
+      1U, blob_len);
+  if (!blob_var) {
+    jal_vdef_ragged_info_release(info);
+    return BOOLEAN_FALSE;
+  }
+  table_var = jal_vdef_const_array_var_alloc(pf, "_string_ragged_table",
+      entry_sz, used_ct);
+  if (!table_var) {
+    jal_vdef_ragged_info_release(info);
+    return BOOLEAN_FALSE;
+  }
+  info->blob = blob_var;
+  info->table = table_var;
+  mbr = variable_def_member_get(variable_def_get(blob_var));
+  edef = mbr ? variable_def_member_def_get(mbr) : VARIABLE_DEF_NONE;
+  mbr = variable_def_member_get(variable_def_get(table_var));
+  mdef = mbr ? variable_def_member_def_get(mbr) : VARIABLE_DEF_NONE;
+  if (!edef || !mdef) {
+    jal_vdef_ragged_info_release(info);
+    return BOOLEAN_FALSE;
+  }
+  for (ii = 0; ii < used_ct; ii++) {
+    size_t      len;
+    size_t      ofs;
+    const char *src;
+
+    len = (size_t) value_sz_get(vals[ii]);
+    ofs = info->offs[ii];
+    src = variable_data_get(value_variable_get(vals[ii]));
+    for (jj = 0; jj < len; jj++) {
+      variable_const_set(blob_var, edef, ofs + jj,
+          (variable_const_t) (src ? (unsigned char) src[jj] : 0));
+    }
+    if (len < max_len) {
+      variable_const_set(blob_var, edef, ofs + len, 0);
+    }
+    variable_const_set(table_var, mdef, ii * entry_sz,
+        (variable_const_t) ofs);
+  }
+  return BOOLEAN_TRUE;
+}
+
+/* `const string name = {"abc","def"}` (or `name[]` / `name[N]`): parse the
+ * list of constant string expressions and build the array.  Equal element
+ * lengths yield the ordinary homogeneous array.  Ragged lengths build a
+ * packed const blob, a const offset table and per-element exact defs; the
+ * array variable itself has no storage, and a constant element index keeps
+ * its exact capacity while a runtime index becomes a runtime-length view.
+ * Returns TRUE with *sval_out (and inf->vdef) set. */
+static boolean_t jal_vdef_parse_const_string_array(pfile_t *pf,
+    jal_variable_info_t *inf, variable_ct_t array_ct, value_t *sval_out,
+    jal_string_ragged_info_t *ragged_out)
+{
+  value_t       *vals;
+  size_t         vals_ct;
+  size_t         vals_alloc;
+  size_t         used_ct;
+  size_t         min_len;
+  size_t         max_len;
+  size_t         ii;
+  boolean_t      all_valid;
+  boolean_t      ragged;
+  variable_def_t elem_def;
+  variable_def_t outer;
+  variable_def_t stdef;
+  value_t        stval;
+  variable_t     stvar;
+  char          *stdata;
+  flag_t         aflags;
+
+  memset(ragged_out, 0, sizeof(*ragged_out));
+  vals       = 0;
+  vals_ct    = 0;
+  vals_alloc = 0;
+  pf_token_get(pf, PF_TOKEN_NEXT);          /* consume '{' */
+  while (!pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "}")) {
+    value_t v;
+
+    v = jal_parse_expr(pf);
+    if (!v) {
+      break;
+    }
+    if (vals_ct == vals_alloc) {
+      size_t   nalloc;
+      value_t *nv;
+
+      nalloc = vals_alloc ? (vals_alloc * 2U) : 8U;
+      nv = realloc(vals, nalloc * sizeof(*nv));
+      if (!nv) {
+        pfile_log_syserr(pf, ENOMEM);
+        value_release(v);
+        break;
+      }
+      vals       = nv;
+      vals_alloc = nalloc;
+    }
+    vals[vals_ct++] = v;
+    if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, ",")) {
+      pf_token_get(pf, PF_TOKEN_NEXT);
+    } else {
+      break;
+    }
+  }
+  if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, "}")) {
+    pf_token_get(pf, PF_TOKEN_NEXT);
+  }
+
+  if (VARIABLE_CT_UNKNOWN == array_ct) {
+    array_ct = (variable_ct_t) vals_ct;
+  }
+  used_ct = ((size_t) array_ct < vals_ct) ? (size_t) array_ct : vals_ct;
+  if (vals_ct > (size_t) array_ct) {
+    pfile_log(pf, PFILE_LOG_WARN, "more initializers than expected");
+  } else if (vals_ct < (size_t) array_ct) {
+    pfile_log(pf, PFILE_LOG_WARN, "fewer initializers than expected");
+  }
+  if (0U == array_ct) {
+    pfile_log(pf, PFILE_LOG_ERR, "string array needs at least one element");
+    array_ct = 1U;
+    used_ct  = 0U;
+  }
+
+  max_len   = 0U;
+  min_len   = (size_t) -1;
+  all_valid = BOOLEAN_TRUE;
+  for (ii = 0U; ii < used_ct; ii++) {
+    value_t v;
+    size_t  len;
+
+    v = vals[ii];
+    if (!value_is_const(v)) {
+      pfile_log(pf, PFILE_LOG_ERR, "initializer %u must be constant",
+          (unsigned) ii + 1U);
+      all_valid = BOOLEAN_FALSE;
+      continue;
+    }
+    if (!value_is_array(v)
+        || !variable_def_flag_test(value_def_get(v),
+             VARIABLE_DEF_FLAG_STRING)
+        || !value_variable_get(v)) {
+      pfile_log(pf, PFILE_LOG_ERR, "type mismatch");
+      all_valid = BOOLEAN_FALSE;
+      continue;
+    }
+    len = (size_t) value_sz_get(v);
+    if (len > max_len) {
+      max_len = len;
+    }
+    if (len < min_len) {
+      min_len = len;
+    }
+  }
+  if (0U == max_len) {
+    max_len = 1U;
+    min_len = 1U;
+  }
+  if ((size_t) -1 == min_len) {
+    min_len = max_len;
+  }
+  ragged = (all_valid && ((size_t) array_ct == used_ct)
+      && (0U < array_ct) && (min_len != max_len))
+    ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+  if (ragged) {
+    if (!jal_vdef_ragged_build(pf, ragged_out, vals, used_ct, max_len)) {
+      for (ii = 0U; ii < vals_ct; ii++) {
+        value_release(vals[ii]);
+      }
+      FREE(vals);
+      return BOOLEAN_FALSE;
+    }
+  }
+
+  if (ragged) {
+    /* the array variable itself has no storage and only serves as the
+     * compile-time directory; the elements live in the packed blob */
+    elem_def = variable_def_alloc(0, VARIABLE_DEF_TYPE_INTEGER,
+        VARIABLE_DEF_FLAG_NONE, 0);
+  } else {
+    elem_def = jal_string_fixed_type_alloc(pf, (variable_ct_t) max_len);
+  }
+  if (!elem_def) {
+    jal_vdef_ragged_info_release(ragged_out);
+    for (ii = 0U; ii < vals_ct; ii++) {
+      value_release(vals[ii]);
+    }
+    FREE(vals);
+    return BOOLEAN_FALSE;
+  }
+  aflags = inf->def_flags;
+  aflags &= ~(VARIABLE_DEF_FLAG_STRING
+      | VARIABLE_DEF_FLAG_STRING_DYNAMIC);
+  if (ragged) {
+    aflags |= VARIABLE_DEF_FLAG_STRING_RAGGED;
+  }
+  outer = variable_def_alloc(0, VARIABLE_DEF_TYPE_ARRAY, aflags, 0);
+  if (!outer) {
+    variable_def_free(elem_def);
+    pfile_log_syserr(pf, ENOMEM);
+    jal_vdef_ragged_info_release(ragged_out);
+    for (ii = 0U; ii < vals_ct; ii++) {
+      value_release(vals[ii]);
+    }
+    FREE(vals);
+    return BOOLEAN_FALSE;
+  }
+  if (RESULT_OK != variable_def_member_add(outer, 0, elem_def,
+      array_ct)) {
+    variable_def_free(elem_def);
+    variable_def_free(outer);
+    pfile_log_syserr(pf, ENOMEM);
+    jal_vdef_ragged_info_release(ragged_out);
+    for (ii = 0U; ii < vals_ct; ii++) {
+      value_release(vals[ii]);
+    }
+    FREE(vals);
+    return BOOLEAN_FALSE;
+  }
+
+  stdef = jal_dup_def_and_set_const(pf, outer);
+  if (!stdef) {
+    stval = VALUE_NONE;
+  } else {
+    stval = pfile_constant_get(pf, 0, stdef);
+  }
+  if (!stval) {
+    variable_def_free(outer);
+    jal_vdef_ragged_info_release(ragged_out);
+    for (ii = 0U; ii < vals_ct; ii++) {
+      value_release(vals[ii]);
+    }
+    FREE(vals);
+    return BOOLEAN_FALSE;
+  }
+  if (!ragged) {
+    stvar  = value_variable_get(stval);
+    stdata = variable_data_get(stvar);
+    if (stdata) {
+      memset(stdata, 0, (size_t) array_ct * max_len);
+      for (ii = 0U; ii < used_ct; ii++) {
+        value_t     v;
+        const char *src;
+        size_t      len;
+
+        v = vals[ii];
+        if (!value_is_const(v) || !value_is_array(v)
+            || !variable_def_flag_test(value_def_get(v),
+                 VARIABLE_DEF_FLAG_STRING)) {
+          continue;
+        }
+        len = (size_t) value_sz_get(v);
+        if (len > max_len) {
+          len = max_len;
+        }
+        src = variable_data_get(value_variable_get(v));
+        if (src && len) {
+          memcpy(stdata + (ii * max_len), src, len);
+        }
+      }
+    }
+  }
+  for (ii = 0U; ii < vals_ct; ii++) {
+    value_release(vals[ii]);
+  }
+  FREE(vals);
+
+  variable_def_free(inf->vdef);
+  inf->vdef = outer;
+  *sval_out = stval;
+  return BOOLEAN_TRUE;
 }
 
 void jal_parse_var_common(pfile_t *pf, 
@@ -2041,12 +2644,19 @@ void jal_parse_var_common(pfile_t *pf,
   which = PF_TOKEN_CURRENT;
   flags |= variable_def_flags_get_all(vdef);
   type_dim_ct = 0;
-  if (variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING)) {
+  if (variable_def_flag_test(vdef, VARIABLE_DEF_FLAG_STRING)
+      && pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "[")) {
+    boolean_t reported;
+
+    /* the old `string[N] name` capacity form: the capacity is now a
+     * width on the type and brackets always mean array dimensions */
+    reported = BOOLEAN_FALSE;
     while (jal_parse_name_dimension(pf, &type_dim)) {
-      if (type_dim_ct < COUNT(type_dims)) {
-        type_dims[type_dim_ct++] = type_dim;
-      } else {
-        pfile_log(pf, PFILE_LOG_ERR, "too many string dimensions");
+      if (!reported) {
+        pfile_log(pf, PFILE_LOG_ERR,
+            "string capacity is written `string*N`; "
+            "array dimensions go after the name");
+        reported = BOOLEAN_TRUE;
       }
     }
   }
@@ -2264,6 +2874,18 @@ void jal_parse_var_common(pfile_t *pf,
       }
       if (dim_ct) {
         /* an array */
+        if (jal_vdef_is_bare_string(inf.vdef)
+            && !(inf.def_flags & VARIABLE_DEF_FLAG_CONST)) {
+          /* `string name[N]`: an array of dynamic-string handles */
+          inf.vdef = jal_string_dynamic_def_alloc(pf);
+          if (!inf.vdef) {
+            if (!pfile_errct_get(pf)) {
+              pfile_log_syserr(pf, ENOMEM);
+            }
+          } else {
+            (void) jal_string_runtime_ensure(pf);
+          }
+        }
         /*
          * `var pointer name as var byte[N]` leaves `[N]` here: same fold.
          * Also `var pointer const byte p[N]` / `var pointer var byte q[N]`.
@@ -2285,13 +2907,11 @@ void jal_parse_var_common(pfile_t *pf,
       if (type_dim_ct) {
         jal_variable_def_dimensions_apply(pf, &inf, type_dims, type_dim_ct,
             BOOLEAN_FALSE);
-      } else if (variable_def_flag_test(inf.vdef, VARIABLE_DEF_FLAG_STRING)
-          && !dim_ct) {
+      } else if (jal_vdef_is_bare_string(inf.vdef) && !dim_ct) {
         if (inf.def_flags & VARIABLE_DEF_FLAG_CONST) {
           /* bare `const string S = "..."` is a compile-time flash string,
            * not a heap handle: open byte-count STRING array, sized from
-           * the literal by the initializer's array-init path (the sized
-           * `const string[N]` form already worked this way) */
+           * the literal by the initializer's array-init path */
           inf.vdef = jal_string_const_def_alloc(pf);
           if (!inf.vdef) {
             if (!pfile_errct_get(pf)) {
@@ -2474,20 +3094,63 @@ void jal_parse_var_common(pfile_t *pf,
         value_t sval;
         value_t dval;
         boolean_t dyn_str_init;
+        boolean_t dstr_list;
+        value_t  *dstr_vals;
+        size_t    dstr_val_ct;
+        size_t    dstr_val_cap;
+        size_t    dstr_elem_ct;
+        boolean_t implicit_const_array;
+        variable_ct_t implicit_array_ct;
+        variable_def_member_t implicit_mbr;
+        jal_string_ragged_info_t ragged_info;
 
         /* pre-assigned */
         pf_token_get(pf, PF_TOKEN_NEXT);
+        /* A `{...}` initializer on a string declaration with no array
+         * dimension makes it an array of strings.  The list supplies the
+         * element count; for a widthless constant string it also supplies
+         * the shared capacity (longest element). */
+        implicit_const_array = BOOLEAN_FALSE;
+        memset(&ragged_info, 0, sizeof(ragged_info));
+        if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "{")) {
+          if (jal_vdef_is_dynamic_handle_scalar(inf.vdef)
+              || jal_vdef_is_fixed_string_scalar(inf.vdef)) {
+            jal_vdef_wrap_string_array(pf, &inf);
+          } else if (jal_vdef_is_open_const_string_scalar(inf.vdef)
+              || ((inf.def_flags & VARIABLE_DEF_FLAG_CONST)
+                && jal_vdef_is_const_string_bare_array(inf.vdef))) {
+            implicit_array_ct = VARIABLE_CT_UNKNOWN;
+            if (!jal_vdef_is_open_const_string_scalar(inf.vdef)) {
+              implicit_mbr = variable_def_member_get(inf.vdef);
+              if (implicit_mbr) {
+                implicit_array_ct =
+                  variable_def_member_ct_get(implicit_mbr);
+              }
+            }
+            if (jal_vdef_parse_const_string_array(pf, &inf,
+                  implicit_array_ct, &sval, &ragged_info)) {
+              implicit_const_array = BOOLEAN_TRUE;
+            }
+          }
+        }
         /* dynamic-string initializer: parse as a full expression. The
          * handle def is a 3-field byte array, so the array-init path
          * would clip the literal to the handle size and warn "more
          * initializers than expected"; an expression keeps the whole
          * literal and also admits `&` chains ("a" & x & "b" evaluates
          * into the chain heap temp the runtime assign copies from) */
+        dyn_str_init = 0;
+        dstr_list = BOOLEAN_FALSE;
+        dstr_vals = 0;
+        dstr_val_ct = 0;
+        dstr_val_cap = 0;
+        dstr_elem_ct = 0;
+        if (!implicit_const_array) {
         dyn_str_init = variable_def_flag_test(inf.vdef,
             VARIABLE_DEF_FLAG_STRING_DYNAMIC);
-        /* `const string S = <expr>` (bare or sized) takes a full
-         * expression: an all-const chain folds to one const text, so
-         * `const string[7] C = "a" & 5` sizes/clips from the folded
+        /* `const string S = <expr>` (bare or with an explicit width)
+         * takes a full expression: an all-const chain folds to one const
+         * text, so `const string C = "a" & 5` sizes from the folded
          * value (a bare literal is itself a const array and works the
          * same way).  A `{...}` list stays on the array-init path. */
         if (!dyn_str_init
@@ -2496,10 +3159,87 @@ void jal_parse_var_common(pfile_t *pf,
           && !pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "{")) {
           dyn_str_init = 2;
         }
-        sval = dyn_str_init ? jal_parse_expr(pf)
-          : jal_parse_init(pf, inf.vdef);
+        dstr_list = BOOLEAN_FALSE;
+        dstr_vals = 0;
+        dstr_val_ct = 0;
+        dstr_val_cap = 0;
+        dstr_elem_ct = 0;
+        if (jal_vdef_is_dynamic_string_array(inf.vdef)) {
+          variable_def_member_t dmbr;
+          variable_ct_t         dct;
+
+          dmbr = variable_def_member_get(inf.vdef);
+          dct  = dmbr ? variable_def_member_ct_get(dmbr) : 0U;
+          if (VARIABLE_CT_UNKNOWN != dct) {
+            dstr_elem_ct = (size_t) dct;
+          }
+          if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "{")) {
+            /* an array of dynamic strings takes one string expression per
+             * element, like any other array initializer list */
+            dstr_list = BOOLEAN_TRUE;
+            pf_token_get(pf, PF_TOKEN_NEXT);
+            while (!pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE,
+                "}")) {
+              value_t v;
+
+              v = jal_parse_expr(pf);
+              if (!v) {
+                break;
+              }
+              if (dstr_val_ct == dstr_val_cap) {
+                size_t   ncap;
+                value_t *nv;
+
+                ncap = dstr_val_cap ? (dstr_val_cap * 2U) : 8U;
+                nv = realloc(dstr_vals, ncap * sizeof(*nv));
+                if (!nv) {
+                  pfile_log_syserr(pf, ENOMEM);
+                  value_release(v);
+                  break;
+                }
+                dstr_vals    = nv;
+                dstr_val_cap = ncap;
+              }
+              dstr_vals[dstr_val_ct++] = v;
+              if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, ",")) {
+                pf_token_get(pf, PF_TOKEN_NEXT);
+              } else {
+                break;
+              }
+            }
+            if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_ERR, "}")) {
+              pf_token_get(pf, PF_TOKEN_NEXT);
+            }
+            if (dstr_elem_ct && (dstr_val_ct > dstr_elem_ct)) {
+              pfile_log(pf, PFILE_LOG_ERR,
+                  "more initializers than expected");
+            }
+            if (!dstr_elem_ct && dstr_val_ct) {
+              dstr_elem_ct = dstr_val_ct;
+              variable_def_member_ct_set(inf.vdef,
+                  variable_def_member_get(inf.vdef),
+                  (variable_ct_t) dstr_val_ct);
+            }
+            if (!dstr_elem_ct && !dstr_val_ct) {
+              pfile_log(pf, PFILE_LOG_ERR,
+                  "string array needs at least one element");
+              dstr_elem_ct = 1U;
+              variable_def_member_ct_set(inf.vdef,
+                  variable_def_member_get(inf.vdef), 1U);
+            }
+          }
+        }
+        if (dstr_list) {
+          sval = VALUE_NONE;
+          dyn_str_init = 0;
+        } else {
+          sval = dyn_str_init ? jal_parse_expr(pf)
+            : jal_parse_init(pf, inf.vdef);
+        }
+        }
         inf.ct = 0;
-        if ((VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(inf.vdef))
+        if (!dstr_list
+          && (VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(inf.vdef))
           && (VARIABLE_CT_UNKNOWN == variable_def_member_ct_get(
             variable_def_member_get(inf.vdef)))) {
           variable_def_member_ct_set(inf.vdef,
@@ -2517,12 +3257,71 @@ void jal_parse_var_common(pfile_t *pf,
                 VARIABLE_DEF_FLAG_STRING_DYNAMIC)
           && (VARIABLE_CT_UNKNOWN != variable_def_member_ct_get(
                 variable_def_member_get(inf.vdef)))) {
+          if (inf.def_flags & VARIABLE_DEF_FLAG_CONST) {
+            /* a constant string is exactly its text: an explicit width
+             * must match it (constants are not zero padded) */
+            variable_ct_t cap;
+            variable_sz_t len;
+
+            cap = variable_def_member_ct_get(variable_def_member_get(
+                inf.vdef));
+            len = value_sz_get(sval);
+            if (cap != len) {
+              pfile_log(pf, PFILE_LOG_ERR,
+                  "constant string length %u does not match its "
+                  "declared width %u",
+                  (unsigned) len, (unsigned) cap);
+            }
+          }
           sval = jal_string_init_fit(pf, inf.vdef, sval);
         }
         var = jal_variable_alloc(pf, &inf, dst != 0, 0, 0, 
             PFILE_VARIABLE_ALLOC_LOCAL);
+        if (ragged_info.elems) {
+          jal_string_ragged_register(pf, var, &ragged_info);
+          ragged_info.elems = 0;
+          ragged_info.offs = 0;
+          ragged_info.ct = 0;
+          ragged_info.blob = VARIABLE_NONE;
+          ragged_info.table = VARIABLE_NONE;
+          ragged_info.view_def = VARIABLE_DEF_NONE;
+          ragged_info.entry_sz = 0;
+        }
         dval = value_alloc(var);
-        if (value_is_const(dval)) {
+        if (dstr_list) {
+          size_t jj;
+
+          /* zero every handle first (classic cores do not zero RAM), then
+           * assign the supplied string expressions, in element order */
+          for (jj = 0; jj < dstr_elem_ct; jj++) {
+            value_t elem;
+
+            elem = jal_vdef_string_array_element(pf, dval, jj);
+            if (elem) {
+              jal_string_handle_zero_emit(pf, elem);
+              value_release(elem);
+            }
+          }
+          for (jj = 0; (jj < dstr_val_ct) && (jj < dstr_elem_ct); jj++) {
+            value_t elem;
+
+            elem = jal_vdef_string_array_element(pf, dval, jj);
+            if (elem) {
+              if (!jal_string_initializer_store_emit(pf, elem,
+                    dstr_vals[jj])) {
+                pfile_cmd_op_add(pf, OPERATOR_ASSIGN, &elem,
+                    dstr_vals[jj], VALUE_NONE);
+              }
+              value_release(elem);
+            }
+          }
+          for (jj = 0; jj < dstr_val_ct; jj++) {
+            value_release(dstr_vals[jj]);
+          }
+          FREE(dstr_vals);
+          dstr_vals = 0;
+          dstr_val_ct = 0;
+        } else if (value_is_const(dval)) {
           if (!value_is_const(sval)) {
             if (jal_const_var_whereis_metadata_set(var, sval)) {
               /* WHEREIS relocatable constant: resolved by variable_const_get(). */

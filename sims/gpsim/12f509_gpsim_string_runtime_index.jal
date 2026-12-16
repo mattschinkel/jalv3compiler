@@ -1,0 +1,74 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC12F509 gpsim — fixed-string runtime character indexing
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- checkpoint_verify: off
+-- expect byte v_r_write 241
+-- expect byte v_r_const 110
+-- expect byte v_r_arr 119
+-- expect byte v_r_oob 0
+-- expect byte v_r_err 4
+-- expect byte v_r_errw 4
+-- expect byte v_r_loop 38
+-- expect byte v_r_bit 121
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+-- A 12-bit direct fixed string has no indirect addressing; a runtime
+-- character index is a constant-address dispatch over the capacity.  This
+-- witness checks scalar, const and fixed-array-element bases, byte and word
+-- indexes, constant and runtime write sources, a runtime read loop, and the
+-- guarded out-of-range read and write (result 0 or unchanged, error range).
+
+include regression_12f509_device
+
+var string*4 s = "abc"
+var string*4 arr[2] = {"one","two"}
+const string*3 c = "one"
+var byte i
+var byte sum = 0
+var bit flag
+var volatile byte r_write = 0
+var volatile byte r_const = 0
+var volatile byte r_arr = 0
+var volatile byte r_oob = 0
+var volatile byte r_err = 0
+var volatile byte r_errw = 0
+var volatile byte r_loop = 0
+var volatile byte r_bit = 0
+
+i = 2
+arr[0][i] = byte("x")
+sum = 121
+i = 1
+arr[0][i] = sum
+r_write = arr[0][1] + arr[0][2]
+
+i = 1
+r_const = c[i]
+r_arr = arr[1][word(i)]
+
+flag = true
+arr[1][flag] = 121
+r_bit = arr[1][flag]
+
+i = 4
+r_oob = s[i]
+r_err = _string_error
+
+i = 4
+arr[0][i] = byte("z")
+r_errw = _string_error
+
+sum = 0
+for 4 using i loop
+   sum = sum + s[i]
+end loop
+r_loop = sum
+
+forever loop
+end loop

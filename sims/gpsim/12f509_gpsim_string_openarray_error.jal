@@ -1,0 +1,42 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC12F509 gpsim — _string_error through a specialized formal
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- checkpoint_verify: off
+-- expect byte v_r_in 98
+-- expect byte v_e_in 0
+-- expect byte v_r 0
+-- expect byte v_e 4
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+-- A runtime character subscript of an open-array formal is lowered through the
+-- 12-bit fixed-string dispatch once the call is specialized.  The guard must
+-- set _string_error, and the cell/constants must already exist while the
+-- procedure body and its callers are parsed.
+
+include regression_12f509_device
+
+var volatile byte r = 0
+var volatile byte e = 0
+var volatile byte r_in = 0
+var volatile byte e_in = 0
+
+procedure peek(byref in str[], byte in pos) is
+   r = str[pos]
+   e = _string_error
+end procedure
+
+var string*3 s = "abc"
+
+peek(s, 1)
+r_in = r
+e_in = e
+peek(s, 4)
+
+forever loop
+end loop

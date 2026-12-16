@@ -102,6 +102,11 @@ __extension__ typedef unsigned __int128 variable_const_t;
  * array, and a call passes the ARRAY ADDRESS (never a value), so an OUT
  * direction needs no copy-back. */
 #define VARIABLE_DEF_FLAG_OPENARRAY 0x0400U
+/* a constant array written without a width whose string elements have
+ * different lengths (`const string names = {"abc","defg"}`): each element is
+ * its own exact-capacity constant string and the element index must be a
+ * compile-time constant.  The array itself carries no storage. */
+#define VARIABLE_DEF_FLAG_STRING_RAGGED 0x0800U
  
 #define VARIABLE_FLAG_NONE         0x0000U
 #define VARIABLE_FLAG_AUTO         0x0001U

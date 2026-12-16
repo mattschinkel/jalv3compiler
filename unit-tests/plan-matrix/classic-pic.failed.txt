@@ -32,6 +32,7 @@ sims/gpsim/12f508_gpsim_defined.jal
 sims/gpsim/12f508_gpsim_delay.jal
 sims/gpsim/12f508_gpsim_flow.jal
 sims/gpsim/12f508_gpsim_optsem.jal
+sims/gpsim/12f508_gpsim_string_fixed.jal
 sims/gpsim/12f508_gpsim_types.jal
 sims/gpsim/12f508_gpsim_wide.jal
 sims/gpsim/12f509_gpsim_core.jal
@@ -190,6 +191,7 @@ sims/gpsim/18f4620_gpsim_sha256.jal
 sims/gpsim/18f4620_gpsim_string_arg_byref.jal
 sims/gpsim/18f4620_gpsim_string_arg_view_in.jal
 sims/gpsim/18f4620_gpsim_string_arg_view.jal
+sims/gpsim/18f4620_gpsim_string_array.jal
 sims/gpsim/18f4620_gpsim_string_assign_dynamic.jal
 sims/gpsim/18f4620_gpsim_string_at_overlay.jal
 sims/gpsim/18f4620_gpsim_string_banked_smallheap.jal
@@ -201,6 +203,7 @@ sims/gpsim/18f4620_gpsim_string_concat_dynamic.jal
 sims/gpsim/18f4620_gpsim_string_heap_compact_word.jal
 sims/gpsim/18f4620_gpsim_string_heap_word_index.jal
 sims/gpsim/18f4620_gpsim_string_ptr_inout.jal
+sims/gpsim/18f4620_gpsim_string_ragged_big.jal
 sims/gpsim/18f4620_gpsim_string_store_dynamic.jal
 sims/gpsim/18f4620_gpsim_string_store_nolib.jal
 sims/gpsim/18f4620_gpsim_string_toarray_dynamic.jal
@@ -323,6 +326,7 @@ sims/picsim/16f18857_picsim_skip_pair_bank.jal
 sims/picsim/16f18857_picsim_string_append_heapfull.jal
 sims/picsim/16f18857_picsim_string_arg_byref.jal
 sims/picsim/16f18857_picsim_string_arg_view.jal
+sims/picsim/16f18857_picsim_string_array.jal
 sims/picsim/16f18857_picsim_string_assign_in_loop.jal
 sims/picsim/16f18857_picsim_string_assign_runtime.jal
 sims/picsim/16f18857_picsim_string_assign_toarray.jal
@@ -334,11 +338,13 @@ sims/picsim/16f18857_picsim_string_decl_init.jal
 sims/picsim/16f18857_picsim_string_heap_retry_off_fragment_fail.jal
 sims/picsim/16f18857_picsim_string_heap_retry_on_fragment_recover.jal
 sims/picsim/16f18857_picsim_string_literal_init.jal
+sims/picsim/16f18857_picsim_string_paren_concat.jal
 sims/picsim/16f18857_picsim_string_print_in_loop.jal
 sims/picsim/16f18857_picsim_string_ptr_arg.jal
 sims/picsim/16f18857_picsim_string_ptr_print.jal
 sims/picsim/16f18857_picsim_string_ptr_store.jal
 sims/picsim/16f18857_picsim_string_ptr_subscript.jal
+sims/picsim/16f18857_picsim_string_relation_chain.jal
 sims/picsim/16f18857_picsim_string_self_concat.jal
 sims/picsim/16f18857_picsim_string_self_concat_tail.jal
 sims/picsim/16f18857_picsim_string_subscript.jal

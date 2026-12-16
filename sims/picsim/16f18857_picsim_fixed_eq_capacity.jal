@@ -5,7 +5,7 @@
 -- Compiler: JALv2
 --
 -- Description:
---    `a` is `string[8] = "ab"` and `b` is `string[4] = "ab"`; the texts are
+--    `a` is `string*8 = "ab"` and `b` is `string*4 = "ab"`; the texts are
 --    equal, so `a == b` must be true.  Before the fix the relation compared
 --    the effective lengths taken from the array counts (8 vs 4) and never
 --    reached the byte compare.  Same capacities already compared equal,
@@ -29,8 +29,8 @@ pin_A0_direction = OUTPUT
 
 include regression
 
-var string[8] a = "ab"
-var string[4] b = "ab"
+var string*8 a = "ab"
+var string*4 b = "ab"
 var volatile byte eq = 0
 
 procedure _run() is

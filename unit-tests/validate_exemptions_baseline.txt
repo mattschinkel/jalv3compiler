@@ -10,9 +10,17 @@ checkpoint_verify_off      sims/gpsim/12f508_gpsim_defined.jal
 checkpoint_verify_off      sims/gpsim/12f508_gpsim_delay.jal
 checkpoint_verify_off      sims/gpsim/12f508_gpsim_flow.jal
 checkpoint_verify_off      sims/gpsim/12f508_gpsim_optsem.jal
+checkpoint_verify_off      sims/gpsim/12f508_gpsim_string_fixed.jal
 checkpoint_verify_off      sims/gpsim/12f508_gpsim_types.jal
 checkpoint_verify_off      sims/gpsim/12f508_gpsim_wide.jal
 checkpoint_verify_off      sims/gpsim/12f509_gpsim_core.jal
+checkpoint_verify_off      sims/gpsim/12f509_gpsim_string_direct.jal
+checkpoint_verify_off      sims/gpsim/12f509_gpsim_string_openarray.jal
+checkpoint_verify_off      sims/gpsim/12f509_gpsim_string_openarray_error.jal
+checkpoint_verify_off      sims/gpsim/12f509_gpsim_string_openarray_print.jal
+checkpoint_verify_off      sims/gpsim/12f509_gpsim_string_openarray_print_inline.jal
+checkpoint_verify_off      sims/gpsim/12f509_gpsim_string_overflow.jal
+checkpoint_verify_off      sims/gpsim/12f509_gpsim_string_runtime_index.jal
 checkpoint_verify_off      sims/gpsim/16f887_gpsim_pointer_slot_array_runtime.jal
 checkpoint_verify_off      sims/gpsim/16f887_gpsim_pointer_slot_chunked_elem.jal
 checkpoint_verify_off      sims/gpsim/16f887_gpsim_pointer_slot_runtime_index.jal

@@ -53,7 +53,7 @@ END PROCEDURE
 tag()                -- prints 3
 tag("custom")        -- prints 6</codeblock>
 
-    <p>A string literal passed to a STRING or STRING[N] formal is staged into
+    <p>A string literal passed to a STRING or STRING*N formal is staged into
     a compiler string cell, so any length up to the capacity compiles. An
     optional string parameter may also use a string literal as its
     default.</p>

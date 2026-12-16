@@ -1,0 +1,83 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC18F4620 gpsim — arrays of strings and fixed widths
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    `string*N` fixed widths, an array of dynamic handles (`var string
+--    names[2]`) and an array of fixed strings (`string*8 tags[2]`), with
+--    element assignment, COUNT, text comparison and a character read.
+--
+-- @gpsim_validate begin
+-- steps: 600000
+-- frequency_hz: auto
+-- expect bit_clear v__bitbucket 0
+-- expect byte v__check_step 1
+-- expect byte v_ok 1
+-- expect byte v__sa_rlen 12
+-- expect word_le v__sa_rfirst 300
+-- expect byte v__sa_rcnt 3
+-- expect byte v__sa_rdir 12
+-- @gpsim_validate end
+--
+-- ----------------------------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+
+pragma target string_heap_size 64
+
+var string names[2]
+var string*8 tags[2]
+var string*16 fixed
+const string labels = {"abc","def","ghijkl"}
+var volatile byte ok = 0
+var volatile byte _sa_rlen
+var volatile word _sa_rfirst
+var volatile byte _sa_rcnt
+var volatile byte _sa_rdir
+var volatile byte _sa_rloop
+
+procedure _sa_note(byref in s[]) is
+   _sa_rlen = _sa_rlen + byte(COUNT(s))
+   _sa_rfirst = _sa_rfirst + word(s[0])
+   _sa_rcnt = _sa_rcnt + 1
+end procedure
+
+procedure _sa_run() is
+   regression_begin_run()
+
+   _sa_rlen = 0
+   _sa_rfirst = 0
+   _sa_rcnt = 0
+   _sa_rdir = 0
+   for COUNT(labels) using _sa_rloop loop
+      _sa_note(labels[_sa_rloop])
+      _sa_rdir = _sa_rdir + byte(COUNT(labels[_sa_rloop]))
+   end loop
+
+   names[0] = "alpha"
+   names[1] = "beta"
+   tags[0] = "one"
+   tags[1] = "two"
+   fixed = "fixed text"
+
+   if (COUNT(names) == 2) & (COUNT(names[0]) == 5) & (names[1][0] == byte("b")) then
+      if (COUNT(tags) == 2) & (COUNT(tags[0]) == 8) & (tags[1] == "two") then
+         if (COUNT(fixed) == 16) & (fixed == "fixed text") then
+            if (names[0] == "alpha") & (tags[0] == "one") then
+               ok = 1
+            end if
+         end if
+      end if
+   end if
+   if (_sa_rlen != 12) | (_sa_rfirst != 300) | (_sa_rcnt != 3) | (_sa_rdir != 12) then
+      ok = 0
+   end if
+   regression_checkpoint()
+end procedure
+
+_sa_run()
+
+forever loop
+end loop

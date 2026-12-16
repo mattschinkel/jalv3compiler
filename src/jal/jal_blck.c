@@ -229,7 +229,7 @@ static boolean_t jal_pointer_assign_type_is_compatible(value_t dst, value_t src)
   if (!pointee_def) {
     return BOOLEAN_FALSE;
   }
-  /* Fixed or dynamic string pointee vs `var string` / `var string[N]` RHS:
+  /* Fixed or dynamic string pointee vs `var string` / `var string*N` RHS:
    * `value_type_get` / `value_is_array` are not reliable differentiators here;
    * compare defs (see `variable_def_is_same` vs `jal_pointer_signature_def_is_same`
    * for STRING flag handling). */
@@ -268,7 +268,7 @@ static boolean_t jal_pointer_assign_type_is_compatible(value_t dst, value_t src)
   }
   if (value_is_array(src) || jal_string_is_dynamic(src)) {
     if (VARIABLE_DEF_TYPE_ARRAY == variable_def_type_get(pointee_def)) {
-      /* `var string` / `var string[N]` rhs may not satisfy `value_is_array`
+      /* `var string` / `var string*N` rhs may not satisfy `value_is_array`
        * while still carrying the same `variable_def` as the pointer pointee;
        * `variable_def_is_same` matches STRING layout including dynamic. */
       if (variable_def_flag_test(pointee_def, VARIABLE_DEF_FLAG_STRING)) {
@@ -898,6 +898,16 @@ static boolean_t jal_sem_def_is_ptr_or_array(variable_def_t def)
       || (VARIABLE_DEF_TYPE_ARRAY == type)) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
 }
 
+/* A runtime index that the 12-bit fixed-string dispatch can lower (the
+ * parser's byte/word/bit rule; a float or wider index keeps the generic
+ * path and its backend refusal). */
+static boolean_t jal_sem_fixed_index_runtime_p(value_t idx)
+{
+  return (idx && !value_is_const(idx) && !value_is_float(idx)
+      && (value_is_bit(idx) || (value_sz_get(idx) <= 2))) ? BOOLEAN_TRUE
+    : BOOLEAN_FALSE;
+}
+
 static void jal_sem_formal_refresh(pfile_t *pf, value_t val)
 {
   pfile_proc_t  *proc;
@@ -965,6 +975,18 @@ value_t jal_sem_str_load_emit_formal(pfile_t *pf, value_t val)
   if (!idx) {
     value_release(base);
     return VALUE_NONE;
+  }
+  /* A run-time character subscript of a byte open-array formal can be
+   * specialized to the 12-bit fixed-string dispatch when the callee is
+   * cloned.  That lowering sets _string_error, so the cell/constants must
+   * exist before the rest of the procedure and its callers are parsed --
+   * otherwise a source read of _string_error is rejected as undefined even
+   * though the lowered dispatch will reference it. */
+  if (jal_string_core_is_12bit(pf)
+      && jal_sem_fixed_index_runtime_p(idx)
+      && (1 == value_sz_get(val))
+      && !value_is_bit(val)) {
+    (void) jal_string_error_cell_ensure(pf);
   }
   /* the destination carries the ELEMENT's type and width (a `word[]` formal
    * reads a word -- a byte temp would silently truncate it) */
@@ -1151,7 +1173,14 @@ static void jal_sem_lower(pfile_t *pf)
       jal_sem_formal_refresh(pf, base);
       elem = (base && idx) ? value_clone(base) : VALUE_NONE;
       if (elem) {
-        value_baseofs_set(elem, idx);
+        if ((VALUE_NONE != value_baseofs_get(base))
+            && jal_string_is_dynamic(base)) {
+          /* `names[i][j]`: baseofs is the element offset; the character
+           * index rides in baseofs2 */
+          value_baseofs2_set(elem, idx);
+        } else {
+          value_baseofs_set(elem, idx);
+        }
       }
       cmd_pos_get(cmd, &pos);
       pfile_statement_start_set(pf, &pos);
@@ -1159,6 +1188,17 @@ static void jal_sem_lower(pfile_t *pf)
       if (elem && is_load) {
         if (jal_string_is_dynamic(base) || jal_string_pointer_is(base)) {
           value_t result = jal_string_subscript_read_emit(pf, elem);
+
+          if (result) {
+            value_t d = dst;
+
+            pfile_cmd_op_add(pf, OPERATOR_ASSIGN, &d, result, VALUE_NONE);
+            value_release(result);
+          }
+        } else if (jal_string_12bit_fixed_runtime_base_p(pf, base)
+            && jal_sem_fixed_index_runtime_p(idx)) {
+          value_t result = jal_string_12bit_fixed_index_read_pair_emit(pf,
+            base, idx);
 
           if (result) {
             value_t d = dst;
@@ -1186,7 +1226,13 @@ static void jal_sem_lower(pfile_t *pf)
           value_release(ev);
         }
       } else if (elem) {
-        (void) jal_string_subscript_write_emit(pf, elem, expr);
+        if (jal_string_12bit_fixed_runtime_base_p(pf, base)
+            && jal_sem_fixed_index_runtime_p(idx)) {
+          (void) jal_string_12bit_fixed_index_write_pair_emit(pf, base,
+              idx, expr);
+        } else {
+          (void) jal_string_subscript_write_emit(pf, elem, expr);
+        }
       }
       pfile_cmd_bld_end(pf, &nh, &nt);
       if (nh) {
@@ -1454,9 +1500,11 @@ static void jal_assign_rhs_parse(jal_assign_ctx_t *ctx)
    * one without an index) is a whole-string assignment here. */
   if ((assign_op == OPERATOR_ASSIGN)
       && ((jal_string_is_dynamic(val)
-              && (VALUE_NONE == value_baseofs_get(val)))
+              && (VALUE_NONE == value_baseofs_get(val))
+              && (VALUE_NONE == value_baseofs2_get(val)))
           || jal_string_pointer_dynamic_dst_p(val)
-          || jal_string_is_fixed(val))) {
+          || (jal_string_is_fixed(val)
+              && (VALUE_NONE == value_baseofs2_get(val))))) {
     (void) jal_string_assignment_parse_emit(pf, val);
     value_release(val);
     val = VALUE_NONE;

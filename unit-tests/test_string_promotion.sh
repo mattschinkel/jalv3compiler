@@ -44,10 +44,10 @@ expect_fail() { # name file
 # cell, and a fixed destination stores without the heap
 cat > "$WORK/ok1.jal" << 'EOF'
 include 16f18857
-var string[8] s = "a" & "b"
-var string[4] t = 5 & "a"
+var string*8 s = "a" & "b"
+var string*4 t = 5 & "a"
 const string c = "a" & "b"
-const string[4] d = "a" & 5
+const string d = "a" & 5
 procedure main() is
    s = "x" & t
 end procedure
@@ -56,8 +56,8 @@ expect_ok "no-heap initializer and const folds" "$WORK/ok1.jal"
 
 cat > "$WORK/ok2.jal" << 'EOF'
 include 16f18857
-var string[8] a = "abc"
-var string[8] b = "bcd"
+var string*8 a = "abc"
+var string*8 b = "bcd"
 var volatile byte eq = 0
 procedure main() is
    if a == "b" & b then
@@ -80,8 +80,8 @@ expect_ok "numeric AND controls" "$WORK/and.jal"
 
 cat > "$WORK/clip.jal" << 'EOF'
 include 16f18857
-var string[4] s = "hello"
-const string[3] c = "hello"
+var string*4 s = "hello"
+var string*3 c = "hello"
 EOF
 expect_ok "over-long initializers warn and clip" "$WORK/clip.jal" 2
 

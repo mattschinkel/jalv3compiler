@@ -1,0 +1,40 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC12F509 gpsim — fixed-width specialization of open-array formals
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- checkpoint_verify: off
+-- expect byte v_r_peek 98
+-- expect byte v_r_sum 219
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+-- A read-only open byte-array formal whose body uses COUNT and character
+-- subscripts is specialized to a direct fixed-width string per call.  This
+-- witness covers a byref in formal, a byte in formal, two string formals in
+-- one call, and runtime character indexes in both clones.
+
+include regression_12f509_device
+
+var volatile byte r_peek = 0
+var volatile byte r_sum = 0
+
+procedure peek(byref in str[], byte in pos) is
+   r_peek = str[pos]
+end procedure
+
+procedure sum2(byte in a[], byref in b[], byte in pos) is
+   r_sum = a[pos] + b[pos]
+end procedure
+
+var string*3 a = "abc"
+var string*3 b = "xyz"
+
+peek(a, 1)
+sum2(a, b, 1)
+
+forever loop
+end loop

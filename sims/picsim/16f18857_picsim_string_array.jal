@@ -1,0 +1,250 @@
+-- ----------------------------------------------------------------------------
+-- Title: 16F18857 picsim witness — fixed widths and arrays of strings
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    `string*N` is a fixed-capacity string (a width on the type); brackets
+--    after a name are array dimensions.  A bare `string` element is a
+--    dynamic handle, so `var string names[3]` is an array of dynamic
+--    strings and `var string*8 tags[2]` an array of fixed strings.  This
+--    checks COUNT on the array and on an element, element assignment,
+--    character reads, a `string in out` formal bound to one handle and an
+--    open `string in a[]` formal bound to the handle array.
+--
+-- @picsim_validate begin
+--
+-- steps: 6000000
+-- expect byte v__sa_n 3
+-- expect byte v__sa_l0 3
+-- expect byte v__sa_l1 2
+-- expect byte v__sa_ch 98
+-- expect byte v__sa_tn 2
+-- expect byte v__sa_tl 8
+-- expect byte v__sa_tc 104
+-- expect byte v__sa_tz 0
+-- expect byte v__sa_len 16
+-- expect byte v__sa_cw 88
+-- expect byte v__sa_in_n 3
+-- expect byte v__sa_in_l0 3
+-- expect byte v__sa_in_l1 2
+-- expect byte v__sa_upd 4
+-- expect byte v__sa_updc 33
+-- expect byte v__sa_i0 3
+-- expect byte v__sa_i1 2
+-- expect byte v__sa_i2 1
+-- expect byte v__sa_ic 100
+-- expect byte v__sa_iok 1
+-- expect byte v__sa_imp_n 2
+-- expect byte v__sa_imp_l0 2
+-- expect byte v__sa_imp_l1 1
+-- expect byte v__sa_imp_ok 1
+-- expect byte v__sa_cimp_n 3
+-- expect byte v__sa_cimp_l0 3
+-- expect byte v__sa_cimp_l1 3
+-- expect byte v__sa_cimp_l2 6
+-- expect byte v__sa_cimp_ch 98
+-- expect byte v__sa_cimp_ok 1
+-- expect byte v__sa_cimp_not 1
+-- expect byte v__sa_ceq_val 100
+-- expect byte v__sa_c3_val 3
+-- expect byte v__sa_rlen_sum 12
+-- expect word v__sa_rfirst_sum 300
+-- expect byte v__sa_rdir_sum 12
+-- expect byte v__sa_rcnt 3
+-- expect byte v__sa_rtgt_ok 1
+-- expect byte v__sa_rtgt_short 1
+-- expect byte v__sa_rdyn_ok 1
+-- expect byte v__sa_rcmp_ok 1
+-- expect byte v__check_step 5
+--
+-- @picsim_validate end
+--
+-- ----------------------------------------------------------------------------
+
+include regression_16f18857_device
+include regression
+
+pragma target string_heap_size 64
+
+var byte _string_error = 0
+
+var string*16 _sa_name = "text"
+var string _sa_names[3]
+var string _sa_init[3] = {"abc","de","f"}
+var string _sa_imp = {"ab","c"}
+const string _sa_cimp = {"abc","def","ghijkl"}
+const string _sa_ceq_arr = {"abc","def"}
+var string*8 _sa_tags[2]
+var volatile byte _sa_n
+var volatile byte _sa_l0
+var volatile byte _sa_l1
+var volatile byte _sa_ch
+var volatile byte _sa_tn
+var volatile byte _sa_tl
+var volatile byte _sa_tc
+var volatile byte _sa_tz
+var volatile byte _sa_len
+var volatile byte _sa_cw
+var volatile word _sa_in_n
+var volatile word _sa_in_l0
+var volatile word _sa_in_l1
+var volatile word _sa_upd
+var volatile byte _sa_updc
+var volatile byte _sa_i0
+var volatile byte _sa_i1
+var volatile byte _sa_i2
+var volatile byte _sa_ic
+var volatile byte _sa_iok
+var volatile byte _sa_imp_n
+var volatile byte _sa_imp_l0
+var volatile byte _sa_imp_l1
+var volatile byte _sa_imp_ok
+var volatile byte _sa_cimp_n
+var volatile byte _sa_cimp_l0
+var volatile byte _sa_cimp_l1
+var volatile byte _sa_cimp_l2
+var volatile byte _sa_cimp_ch
+var volatile byte _sa_cimp_ok
+var volatile byte _sa_cimp_not
+var volatile byte _sa_ceq_val
+var volatile byte _sa_ceq_i
+var volatile byte _sa_c3_val
+var volatile word _sa_rfirst_sum
+var volatile byte _sa_rlen_sum
+var volatile byte _sa_rdir_sum
+var volatile byte _sa_rcnt
+var volatile byte _sa_rloop
+var string*6 _sa_rtgt
+var volatile byte _sa_rtgt_ok
+var volatile byte _sa_rtgt_short
+var string _sa_rdyn
+var volatile byte _sa_rdyn_ok
+var volatile byte _sa_rcmp_ok
+
+procedure _sa_note(string in a[]) is
+   _sa_in_n = COUNT(a)
+   _sa_in_l0 = COUNT(a[0])
+   _sa_in_l1 = COUNT(a[1])
+end procedure
+
+procedure _sa_c3f(string*3 in s) is
+   _sa_c3_val = byte(COUNT(s))
+end procedure
+
+procedure _sa_rnote(byref in s[]) is
+   _sa_rlen_sum = _sa_rlen_sum + byte(COUNT(s))
+   _sa_rfirst_sum = _sa_rfirst_sum + word(s[0])
+   _sa_rcnt = _sa_rcnt + 1
+end procedure
+
+procedure _sa_bang(string in out d) is
+   d = d & "!"
+   _sa_upd = COUNT(d)
+   _sa_updc = d[3]
+end procedure
+
+procedure _run_checks() is
+   regression_begin_run()
+
+   _sa_rlen_sum = 0
+   _sa_rfirst_sum = 0
+   _sa_rdir_sum = 0
+   _sa_rcnt = 0
+   for COUNT(_sa_cimp) using _sa_rloop loop
+      _sa_rnote(_sa_cimp[_sa_rloop])
+      _sa_rdir_sum = _sa_rdir_sum + byte(COUNT(_sa_cimp[_sa_rloop]))
+   end loop
+   _sa_ceq_i = 2
+   _sa_rtgt = _sa_cimp[_sa_ceq_i]
+   if (COUNT(_sa_rtgt) == 6) & (_sa_rtgt == "ghijkl") then
+      _sa_rtgt_ok = 1
+   end if
+   _sa_ceq_i = 1
+   _sa_rtgt = _sa_cimp[_sa_ceq_i]
+   if _sa_rtgt == "def" then
+      _sa_rtgt_short = 1
+   end if
+   _sa_ceq_i = 1
+   _sa_rdyn = _sa_cimp[_sa_ceq_i]
+   if _sa_rdyn == "def" then
+      _sa_rdyn_ok = 1
+   end if
+   _sa_ceq_i = 1
+   if _sa_cimp[_sa_ceq_i] == "def" then
+      _sa_rcmp_ok = 1
+   end if
+
+   _sa_names[0] = "abc"
+   _sa_names[1] = "de"
+   _sa_names[2] = "f"
+   _sa_names[1][0] = 88
+   _sa_tags[0] = "hi"
+
+   _sa_n = COUNT(_sa_names)
+   _sa_l0 = COUNT(_sa_names[0])
+   _sa_l1 = COUNT(_sa_names[1])
+   _sa_ch = _sa_names[0][1]
+   _sa_tn = COUNT(_sa_tags)
+   _sa_tl = COUNT(_sa_tags[0])
+   _sa_tc = _sa_tags[0][0]
+   _sa_tz = _sa_tags[0][7]
+   _sa_len = COUNT(_sa_name)
+   _sa_cw = _sa_names[1][0]
+   _sa_i0 = COUNT(_sa_init[0])
+   _sa_i1 = COUNT(_sa_init[1])
+   _sa_i2 = COUNT(_sa_init[2])
+   _sa_ic = _sa_init[1][0]
+   if (_sa_init[0] == "abc") & (_sa_init[1] == "de") & (_sa_init[2] == "f") then
+      _sa_iok = 1
+   end if
+   _sa_imp_n = COUNT(_sa_imp)
+   _sa_imp_l0 = COUNT(_sa_imp[0])
+   _sa_imp_l1 = COUNT(_sa_imp[1])
+   if (_sa_imp[0] == "ab") & (_sa_imp[1] == "c") then
+      _sa_imp_ok = 1
+   end if
+   _sa_cimp_n = COUNT(_sa_cimp)
+   _sa_cimp_l0 = COUNT(_sa_cimp[0])
+   _sa_cimp_l1 = COUNT(_sa_cimp[1])
+   _sa_cimp_l2 = COUNT(_sa_cimp[2])
+   _sa_cimp_ch = _sa_cimp[0][1]
+   if (_sa_cimp[0] == "abc") & (_sa_cimp[2] == "ghijkl") then
+      _sa_cimp_ok = 1
+   end if
+   if _sa_cimp[2] != "ghi" then
+      _sa_cimp_not = 1
+   end if
+   _sa_ceq_i = 1
+   _sa_ceq_val = _sa_ceq_arr[_sa_ceq_i][0]
+   _sa_c3f(_sa_cimp[0])
+   regression_checkpoint()                       -- 1
+
+   _sa_note(_sa_names)
+   regression_checkpoint()                       -- 2
+
+   _sa_bang(_sa_names[0])
+   regression_checkpoint()                       -- 3
+
+   if _sa_names[0] != "abc!" then
+      _check_failed = true
+   end if
+   if _sa_names[2] != "f" then
+      _check_failed = true
+   end if
+   if _sa_names[1] != "Xe" then
+      _check_failed = true
+   end if
+   regression_checkpoint()                       -- 4
+
+   if _sa_tags[0] != "hi" then
+      _check_failed = true
+   end if
+   regression_checkpoint()                       -- 5
+end procedure
+
+_run_checks()
+regression_pass_led_if_clean()
+
+forever loop
+end loop

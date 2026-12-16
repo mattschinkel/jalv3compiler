@@ -69,7 +69,10 @@ var bit flag = 0
 var byte buffer[10]
 var byte data[3] = {1, 2, 3}
 var word values[5] = {100, 200, 300, 400, 500}
-var string[8] fixed_string = "syntax"
+var string*8 fixed_string = "syntax"
+var string*8 fixed_strings[2]        -- array of fixed strings
+const string syntax_const = "abc"     -- constant, length from the text
+const string*3 syntax_const_w = "abc" -- optional width must match
 -- Array with empty dimensions - size determined by initializers
 -- Documentation: "If cexpr is omitted, the '=' term must exist and the size
 -- of the array will be set to the number of initializers present."

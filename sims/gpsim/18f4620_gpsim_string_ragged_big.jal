@@ -1,0 +1,55 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC18F4620 gpsim — ragged constant string array with a wide offset table
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    A ragged constant string array with 130 elements: 129 two-character
+--    texts and one three-character text.  The packed blob is 390 bytes, so
+--    the offset table uses two-byte entries.  Walking the array with a
+--    runtime index crosses the byte boundary (index 128 * 2 = 256), which
+--    checks that the table-index scaling is wide enough.  The sum of the
+--    element text lengths is 129*2 + 3 = 261.
+--
+-- @gpsim_validate begin
+-- steps: 600000
+-- frequency_hz: auto
+-- expect byte v__check_step 1
+-- expect word_le v_sum 261
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+
+const string big = {
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aa",
+   "aa","aa","aa","aa","aa","aa","aa","aa","aa","aaa"
+}
+var volatile byte i
+var volatile word sum
+
+procedure _big_run() is
+   regression_begin_run()
+   sum = 0
+   for COUNT(big) using i loop
+      sum = sum + word(COUNT(big[i]))
+   end loop
+   regression_checkpoint()
+end procedure
+
+_big_run()
+
+forever loop
+end loop

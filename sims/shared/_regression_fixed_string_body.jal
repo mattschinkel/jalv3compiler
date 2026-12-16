@@ -1,5 +1,5 @@
 -- ----------------------------------------------------------------------------
--- Title: Fixed string[N] assignment + & concat — shared runtime body
+-- Title: Fixed string*N assignment + & concat — shared runtime body
 -- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
 -- Compiler: JALv2
 --
@@ -10,8 +10,8 @@
 --
 -- ----------------------------------------------------------------------------
 
-var string[16] _fx_s
-var string[8]  _fx_t
+var string*16 _fx_s
+var string*8  _fx_t
 var volatile byte _fx_p1 = 0
 var volatile byte _fx_p2 = 0
 var volatile byte _fx_p3 = 0
@@ -28,7 +28,7 @@ var volatile byte _fx_e2 = 255
 --              leave s unchanged and set error 2
 --------------------------------------------------------------------------------
 procedure _fx_self_append_overflow() is
-   var string[16] _fx_long_src
+   var string*16 _fx_long_src
    var volatile byte _fx_before0 = 0
    var volatile byte _fx_before15 = 0
    var volatile byte _fx_after0 = 0

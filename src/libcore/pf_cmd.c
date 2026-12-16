@@ -289,7 +289,37 @@ static cmd_t pfile_cmd_block_dup(pfile_t *pf, pfile_proc_t *proc,
   }
 
   while (!failed && cmd && (CMD_TYPE_BLOCK_END != cmd_type_get(cmd))) {
-    if (CMD_TYPE_BLOCK_START == cmd_type_get(cmd)) {
+    if (CMD_TYPE_PROC_ENTER == cmd_type_get(cmd)) {
+      /* A lazily created string clone or volatile helper is emitted as a
+       * procedure segment inside its caller's command stream.  Its blocks
+       * belong to that procedure, not to BLK, so the block walk must skip
+       * the whole segment: treating its BLOCK_START as BLK's child used to
+       * dereference a null child when the caller was later inlined or
+       * cloned.  The nested procedure's own entry/body stay in the pfile
+       * and its calls still resolve to its labels. */
+      unsigned depth;
+
+      depth = 1;
+      cmd = cmd_link_get(cmd);
+      while (cmd && depth) {
+        cmd_type_t ct;
+
+        ct = cmd_type_get(cmd);
+        if (CMD_TYPE_PROC_ENTER == ct) {
+          depth++;
+        } else if (CMD_TYPE_PROC_LEAVE == ct) {
+          depth--;
+        }
+        if (depth) {
+          cmd = cmd_link_get(cmd);
+        }
+      }
+      if (!cmd) {
+        failed = BOOLEAN_TRUE;
+      } else {
+        cmd = cmd_link_get(cmd);
+      }
+    } else if (CMD_TYPE_BLOCK_START == cmd_type_get(cmd)) {
       child = (child) ? pfile_block_sibbling_get(child)
         : pfile_block_child_get(blk);
       cmd = pfile_cmd_block_dup(pf, PFILE_PROC_NONE, 0, child, map, cmd,

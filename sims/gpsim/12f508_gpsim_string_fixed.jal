@@ -1,0 +1,42 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC12F508 gpsim — fixed strings on a 12-bit core
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    `STRING*N` is a static byte array on the 12-bit core: declaration,
+--    constant initialiser (including an array of fixed strings), COUNT and
+--    constant subscripts work.  Dynamic strings and run-time string
+--    operations are rejected by the compiler and are pinned by
+--    unit-tests/test_pic12_strings.sh.
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- checkpoint_verify: off
+-- (no `include regression`: its pinned GPRs do not exist on a 12-bit part)
+-- expect byte v_r_len 4
+-- expect byte v_r_ch 98
+-- expect byte v_r_tch 110
+-- expect byte v_r_ok 1
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+include regression_12f508_device
+
+var string*4 s = "abc"
+var string*4 tags[2] = {"one","two"}
+var volatile byte r_len = 0
+var volatile byte r_ch = 0
+var volatile byte r_tch = 0
+var volatile byte r_ok = 0
+
+r_len = COUNT(s)
+r_ch = s[1]
+r_tch = tags[0][1]
+if (r_len == 4) & (r_ch == byte("b")) & (r_tch == byte("n")) then
+   r_ok = 1
+end if
+
+forever loop
+end loop

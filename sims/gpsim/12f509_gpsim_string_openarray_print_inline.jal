@@ -1,0 +1,37 @@
+-- ----------------------------------------------------------------------------
+-- Title: PIC12F509 gpsim — inline wrapper around print_string
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- checkpoint_verify: off
+-- expect byte v_r1 97
+-- expect byte v_r2 121
+-- @gpsim_validate end
+-- ----------------------------------------------------------------------------
+
+-- print_string needs one extra hardware-stack level for its volatile device
+-- helper; a normal wrapper would make the 12-bit depth 3.  Marking the wrapper
+-- inline removes that level.  Two different capacities create two lazy clones
+-- inside the inlined body, so this also exercises the nested-segment skip and
+-- the clone's original scope.
+
+include regression_12f509_device
+include print
+var string*1 a = "a"
+var string*2 b = "xy"
+var volatile byte dev = 0
+var volatile byte r1 = 0
+var volatile byte r2 = 0
+procedure do_print() is
+   pragma inline
+   print_string(dev, a)
+   r1 = dev
+   print_string(dev, b)
+   r2 = dev
+end procedure
+do_print()
+forever loop
+end loop
