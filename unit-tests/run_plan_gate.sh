@@ -7,6 +7,11 @@
 # baseline (the run_gates --update-plan-baseline path).
 #
 # Usage: run_plan_gate.sh [compiler] [--update]
+#
+# Sort in the C locale: the baseline is compared row by row, and a runner
+# whose LANG differs from the author's sorts the same rows differently
+# (the 2026-12-19 CI push run failed all three gates for exactly that).
+export LC_ALL=C
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
