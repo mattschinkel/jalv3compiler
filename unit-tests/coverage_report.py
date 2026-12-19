@@ -16,6 +16,9 @@ WHAT IT COMPILES
     * sims/gpsim/             (classic runtime witnesses)
     * sims/pic32/, sims/esp32/(the two 32-bit back ends)
     * third_party/jallib/samples, every --stride-th file (--all for every one)
+    * the alias pins (test_alias_devirt.py, test_alias_e1.py); their inputs
+      live in temp dirs, so the corpus never contained those shapes and the
+      whole-program pass read as untested even though the pins cover it
     The 32-bit and gpsim suites matter: without them the MIPS/ESP32 back
     ends read ~0% and the report is actively misleading.
 
@@ -146,6 +149,28 @@ def run_cod_probe():
                 pass
 
 
+ALIAS_PINS = (
+    "unit-tests/test_alias_devirt.py",
+    "unit-tests/test_alias_e1.py",
+)
+
+
+def run_alias_pins():
+    """Drive the alias pins through the instrumented compiler.
+
+    They build their inputs in a temp dir, so the corpus does not contain
+    those shapes; without this the whole-program alias pass reads as
+    untested even though the pins cover it.
+    """
+    for rel in ALIAS_PINS:
+        path = os.path.join(REPO, rel)
+        if not os.path.exists(path):
+            continue
+        subprocess.run([sys.executable, path, BIN], cwd=REPO,
+                       stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=600)
+
+
 def run_corpus(files, jobs):
     log("compiling %d inputs under gcov ..." % len(files))
     done = 0
@@ -267,6 +292,7 @@ def main():
         return 2
     run_corpus(files, args.jobs)
     run_cod_probe()
+    run_alias_pins()
 
     log("collecting coverage ...")
     per_mod = []
