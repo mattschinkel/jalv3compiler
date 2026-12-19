@@ -13,6 +13,8 @@
 -- expect byte v_r_oob 0
 -- expect byte v_r_err 4
 -- expect byte v_r_errw 4
+-- expect byte v_r_clr_r 0
+-- expect byte v_r_clr_w 0
 -- expect byte v_r_loop 38
 -- expect byte v_r_bit 121
 -- @gpsim_validate end
@@ -38,6 +40,8 @@ var volatile byte r_arr = 0
 var volatile byte r_oob = 0
 var volatile byte r_err = 0
 var volatile byte r_errw = 0
+var volatile byte r_clr_r = 0
+var volatile byte r_clr_w = 0
 var volatile byte r_loop = 0
 var volatile byte r_bit = 0
 
@@ -63,6 +67,19 @@ r_err = _string_error
 i = 4
 arr[0][i] = byte("z")
 r_errw = _string_error
+
+-- A successful checked access clears the code left by an earlier one.
+i = 4
+sum = s[i]                 -- out of range: sets the range code, reads 0
+i = 1
+sum = s[i]                 -- successful runtime read clears it
+r_clr_r = _string_error
+
+i = 4
+arr[0][i] = byte("z")      -- out of range: sets the range code, unchanged
+i = 1
+arr[0][i] = 121            -- successful runtime write clears it
+r_clr_w = _string_error
 
 sum = 0
 for 4 using i loop

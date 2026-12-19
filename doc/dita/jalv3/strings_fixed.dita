@@ -15,10 +15,19 @@
 VAR STRING*8 tag</codeblock>
 
     <p>The value after <codeph>*</codeph> is the capacity in bytes and must
-    be a constant expression. A shorter initializer or assignment is
-    zero-filled up to the full capacity, so the first example's name holds
-    "text" followed by twelve zero bytes; the characters can be inspected
-    with the ordinary subscript syntax.</p>
+    be a constant expression. A variable fixed string must name that capacity:
+    <codeph>VAR STRING*N</codeph> is the form, and the capacity is not inferred
+    from the initializer. A shorter initializer or assignment is zero-filled up
+    to the full capacity, so the first example's name holds "text" followed by
+    twelve zero bytes; the characters can be inspected with the ordinary
+    subscript syntax.</p>
+
+    <p>Declaring a fixed string without an initializer does not clear its
+    bytes: they are undefined at power-on until an initializer or an assignment
+    writes them. A <codeph>VAR</codeph> initializer longer than the capacity is
+    truncated with the compiler's array-initializer warning and does not set
+    <codeph>_string_error</codeph>; use a run-time assignment when the
+    truncation must be reported.</p>
 
     <codeblock>VAR STRING*16 name = "abc"
 VAR BYTE first = name[0]          -- 'a'
@@ -27,10 +36,38 @@ VAR BYTE after = name[3]          -- 0</codeblock>
     <p>COUNT on a fixed-capacity <codeph>VAR</codeph> string is the declared
     capacity, not the current text length: COUNT(name) is 16 above, whatever
     the contents. Initializers and assignments zero-fill the unused bytes, so
-    the text ends at the first zero byte; use the dynamic string type
-    described in <xref href="strings_dynamic.dita"/> when the length must
+    the text ends at the first zero byte (or at the capacity when no byte is
+    zero); use the dynamic string type described in
+    <xref href="strings_dynamic.dita"/> when the length must
     vary at run time. For a constant string COUNT is the number of
     characters in its text.</p>
+
+    <section>
+      <title>Storage and the BYTE type</title>
+
+      <p>A fixed string has the same storage as a byte array of the same size,
+      and the bytes can be exchanged where only storage matters. A whole-array
+      copy of the same size works in both directions (b = s and s = b for a
+      <codeph>VAR BYTE b[N]</codeph> and a <codeph>VAR STRING*N s</codeph>),
+      and a mismatched-size copy into a byte array is refused. An
+      <codeph>IN</codeph> open byte-array formal accepts a fixed-string actual;
+      an <codeph>OUT</codeph> or <codeph>IN OUT</codeph> open-array formal
+      refuses one. A fixed-width <codeph>STRING*N</codeph> formal accepts a
+      byte array of capacity N in any direction. On the 12-bit core the body
+      must also leave an <codeph>IN</codeph> open-array formal unwritten; that
+      section lists the restriction. The <codeph>STRING</codeph> type is what selects
+      text operations, so a byte array does not become a string by being
+      assigned one: for a plain byte array <codeph>b</codeph>,
+      <codeph>b = "xy"</codeph>, <codeph>b == "abcd"</codeph> and
+      <codeph>b = b &amp; "x"</codeph> are refused. A byte array can be the
+      source of a fixed-string assignment (<codeph>s = b</codeph>): the
+      destination is a string, so the bytes are read as text up to the first
+      zero, with the truncation and overflow rules below; the source capacity
+      need not match. On targets other than the 12-bit core a string on the
+      left of <codeph>==</codeph> can also compare with a byte array; the
+      12-bit section lists its narrower rules. In these forms the destination
+      or the left operand selects the operation.</p>
+    </section>
 
     <section>
       <title>Arrays of strings</title>
@@ -100,6 +137,12 @@ CONST STRING labels = {"abc","def","ghijkl"}</codeblock>
       <codeph>CONST STRING*8 c = "abc"</codeph> is a compile-time error.
       Constants are never zero padded; use a <codeph>VAR STRING*8</codeph>
       when a padded capacity is wanted.</p>
+
+      <p>A constant may also omit the width and infer its capacity from its
+      text. The bracketed spelling
+      <codeph>CONST STRING c[] = "abc"</codeph> is also accepted and still
+      declares one string (not an array of strings); its <codeph>COUNT</codeph>
+      is 3.</p>
     </section>
 
     <p>An initializer takes a <codeph>&amp;</codeph> chain as well:
@@ -114,12 +157,16 @@ CONST STRING labels = {"abc","def","ghijkl"}</codeblock>
     <codeph>STRING*4</codeph> that both hold "ab" compare equal, and a
     shorter zero-padded string is not "longer" than a tight one.</p>
 
-    <p>A value that is too long behaves differently for the two write forms.
-    Assigning a string that does not fit copies as much as fits and sets
-    _string_error to string_error_overflow. A concatenation whose result does
-    not fit leaves the destination unchanged and sets _string_error to
-    string_error_overflow. The error byte is described in
-    <xref href="strings_dynamic.dita"/>.</p>
+    <p>A value that is too long behaves differently for the two run-time write
+    forms. Assigning a string that does not fit copies as much as fits and sets
+    _string_error to string_error_overflow; a successful assignment clears the
+    byte first. A concatenation whose result does not fit leaves the destination
+    unchanged and sets _string_error to string_error_overflow; a successful
+    concatenation also clears the byte first. Character access to a fixed string
+    is an ordinary array access unless it is the checked run-time indexing on
+    the 12-bit core; that checked form clears the byte first and sets
+    string_error_range for an out-of-range index. The error byte and its
+    read-and-clear rule are described in <xref href="runtime_errors.dita"/>.</p>
 
     <p>Fixed-capacity strings may be passed to procedures and functions with
     matching capacity, and string literals are accepted as actuals for such
@@ -157,8 +204,9 @@ send("0123456789ABCDEF")            -- exactly 16 characters</codeblock>
         staged literal actuals.</li>
         <li>Runtime character indexing of a direct fixed string. The index
         may be a byte, word, or bit value; the compiler emits a
-        constant-address dispatch over the capacity. An index outside the
-        capacity reads 0, leaves a write unchanged, and sets
+        constant-address dispatch over the capacity. A checked access clears
+        <codeph>_string_error</codeph> first: an index outside the capacity
+        reads 0, leaves a write unchanged, and sets
         <codeph>_string_error</codeph> to
         <codeph>string_error_range</codeph>.</li>
         <li>A read-only open byte-array formal whose uses of the formal are
@@ -218,6 +266,10 @@ send("0123456789ABCDEF")            -- exactly 16 characters</codeblock>
         directly.</li>
         <li>A run-time element index into an array of strings. Only a
         constant element index is accepted on a 12-bit part.</li>
+        <li>A comparison between a fixed string and a plain byte array: the
+        byte operand would be scanned for its effective length, a
+        run-time-length operation. Compare two fixed strings, or declare the
+        byte data as a fixed string.</li>
         <li>Whole-string operations through an open-array formal,
         run-time-length concatenation, and numeric conversion. These are
         rejected by the 12-bit operation gate.</li>

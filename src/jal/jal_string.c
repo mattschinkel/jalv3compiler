@@ -1476,6 +1476,27 @@ boolean_t jal_string_error_cell_ensure(pfile_t *pf)
   return jal_string_fixed_runtime_ensure_impl(pf, BOOLEAN_FALSE);
 }
 
+/* Start an operation that can report a string error from STRING_ERROR_NONE,
+ * so a successful operation reads back none rather than a stale earlier
+ * code.  Operations that cannot report an error (an unchecked character read,
+ * a compile-time-resolved character store) must not call this. */
+static void jal_string_error_clear_emit(pfile_t *pf)
+{
+  value_t cell;
+  value_t none;
+
+  if (!jal_string_error_cell_ensure(pf)) {
+    return;
+  }
+  cell = jal_string_named_value_get(pf, _STRING_ERROR_NAME);
+  none = jal_string_const_get(pf, _STRING_ERROR_NONE);
+  if (cell && none) {
+    jal_string_assign_value(pf, cell, none);
+  }
+  value_release(cell);
+  value_release(none);
+}
+
 /* A fixed string value that the 12-bit back end can address with constant
  * file/ROM operands: no pointer, no indirect flag and a constant base offset.
  * `writable` additionally rejects const storage. */
@@ -2927,6 +2948,7 @@ boolean_t jal_string_subscript_write_emit(pfile_t *pf, value_t dst,
     pfile_log(pf, PFILE_LOG_ERR,
         "string element assignment requires a byte value");
   } else {
+    jal_string_error_clear_emit(pf);
     len  = jal_string_handle_index_get(pf, base, _STRING_FIELD_LENGTH);
     cap  = jal_string_handle_index_get(pf, base, _STRING_FIELD_CAP);
     one  = jal_string_const_get(pf, 1);
@@ -3969,6 +3991,7 @@ value_t jal_string_12bit_fixed_index_read_emit(pfile_t *pf, value_t elem)
     value_release(base);
     return VALUE_NONE;
   }
+  jal_string_error_clear_emit(pf);
   if (value_is_bit(idx)) {
     value_t byte_idx;
 
@@ -4156,6 +4179,7 @@ boolean_t jal_string_12bit_fixed_index_write_emit(pfile_t *pf, value_t dst,
     value_release(base);
     return BOOLEAN_TRUE;
   }
+  jal_string_error_clear_emit(pf);
   cap = (variable_const_t) value_ct_get(base);
   ct = (size_t) cap;
   if ((1 == idx_sz) && (ct > 256U)) {

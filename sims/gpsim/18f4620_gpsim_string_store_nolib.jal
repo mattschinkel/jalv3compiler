@@ -18,6 +18,7 @@
 -- expect byte v_store_ok 1
 -- expect byte v_append_ok 2
 -- expect byte v_range_ok 1
+-- expect byte v_clear_ok 1
 -- @gpsim_validate end
 --
 -- ----------------------------------------------------------------------------
@@ -32,6 +33,7 @@ var byte i
 var volatile byte store_ok = 0
 var volatile byte append_ok = 0
 var volatile byte range_ok = 0
+var volatile byte clear_ok = 0
 
 procedure run() is
    regression_begin_run()
@@ -55,6 +57,11 @@ procedure run() is
       range_ok = 1
    end if
    regression_checkpoint()
+   s[6] = "Q"                         -- set the range code again
+   s[1] = "Z"                         -- successful store clears it
+   if _string_error == _STRING_ERROR_NONE then
+      clear_ok = 1
+   end if
 end procedure
 
 run()

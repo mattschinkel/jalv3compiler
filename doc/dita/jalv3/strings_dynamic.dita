@@ -152,11 +152,14 @@ msg[0] = "H"        -- one-character literal: the char code 72</codeblock>
       _length(expr) spelling is accepted as a synonym.</p>
 
       <p>The shared byte _string_error records the result of the most recent
-      string operation. Reading it returns the stored code and resets the byte
-      to none, so read it once per operation when the exact code matters. The
-      symbolic constants are string_error_none, string_error_heap_full,
-      string_error_overflow, string_error_invalid, and
-      string_error_range.</p>
+      string operation that can report an error. Such an operation clears the
+      byte on entry and sets it to the failure code, so a successful operation
+      reads back string_error_none; operations that cannot fail, such as an
+      unchecked character read, leave it as it is. Reading it returns the
+      stored code and resets the byte to none, so read it once per operation
+      when the exact code matters. The symbolic constants are
+      string_error_none, string_error_heap_full, string_error_overflow,
+      string_error_invalid, and string_error_range.</p>
 
       <codeblock>VAR BYTE err = _string_error
 IF err == string_error_heap_full THEN ... END IF</codeblock>
