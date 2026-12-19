@@ -5,7 +5,7 @@
 pic12	tag_fold	fold	-
 pic12	masked_predicate	fold	-
 pic12	logical_fold	fold	-
-pic12	byref_view_const	refuse	12-bit core: no indirect addressing (no FSR/IRP); a pointer or a runtime index needs a 14-bit part -- use a constant index here
+pic12	byref_view_const	refuse	12-bit core: cannot pass the plain byte array 'm1' to open-array formal 'a' of 'sink'; use a fixed STRING*N or a string literal
 pic12	byref_view_runtime	na	no general indirect addressing; the constant-index cell records the refusal
 pic12	indirect_addressing	refuse	12-bit core: no indirect addressing (no FSR/IRP); a pointer or a runtime index needs a 14-bit part -- use a constant index here
 pic14	tag_fold	fold	-

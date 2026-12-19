@@ -3488,17 +3488,22 @@ void pic_cmd_dump(pfile_t *pf, const cmd_t cmd, boolean_t first)
           }
       }
       else if (stack_depth > value_const_get(stack_sz)) {
-          unsigned before_isr;
+          unsigned    before_isr;
+          const char *hint;
 
           pic_stack_depth_diag_get(&before_isr, 0);
+          hint = pic_is_12bit(pf)
+            ? " (12-bit core: reduce the call depth; mark a small wrapper "
+              "with 'pragma inline' or call the routine from main)"
+            : "";
           pfile_log(pf,
               pfile_flag_test(pf, PFILE_FLAG_WARN_STACK_OVERFLOW)
               ? PFILE_LOG_WARN
               : PFILE_LOG_ERR,
               "Hardware stack overflow! "
-              "(main+tasks depth %u, total with ISR %u, limit %u)",
+              "(main+tasks depth %u, total with ISR %u, limit %u)%s",
               before_isr, stack_depth,
-              (unsigned) value_const_get(stack_sz));
+              (unsigned) value_const_get(stack_sz), hint);
       }
       else {
           pfile_log(pf, PFILE_LOG_INFO, "Hardware stack depth %u of %u",

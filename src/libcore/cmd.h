@@ -90,6 +90,10 @@ typedef struct {
 #define CMD_FLAG_SEM_WHOLE_ASSIGN  0x0100
 #define CMD_FLAG_SEM_RELATION      0x0200
 #define CMD_FLAG_SEM_RELATION_NE   0x0400 /* relation operator is != */
+/* front-end 12-bit text-support diagnostic: logged after reachability/
+ * optimization has removed unreachable procedures and before codegen, so an
+ * unsupported call in unused library code does not fail the compile. */
+#define CMD_FLAG_PRE_CODEGEN_DIAG  0x0800
 cmd_t           cmd_alloc(cmd_type_t type, const cmd_vtbl_t *vtbl);
 void            cmd_free(cmd_t cmd);
 cmd_t           cmd_dup(const cmd_t cmd);

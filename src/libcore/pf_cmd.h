@@ -31,6 +31,8 @@ void   pfile_cmd_usec_delay_add(pfile_t *pf, variable_const_t n);
 void   pfile_cmd_label_add(pfile_t *pf, label_t label);
 void   pfile_cmd_log_add(pfile_t *pf, pfile_log_t plog, size_t sz,
   const char *str);
+void   pfile_cmd_log_add_flags(pfile_t *pf, pfile_log_t plog, size_t sz,
+  const char *str, flag_t flags);
 void   pfile_cmd_dump(pfile_t *pf, const char *prog_name, 
     size_t argc, char **argv);
 cmd_t pfile_cmdlist_get(pfile_t *pf);

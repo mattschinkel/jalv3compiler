@@ -4161,10 +4161,12 @@ void pfile_cmd_dump(pfile_t *pf, const char *prog_name,
   label_t         lbl;
   int             is_dead;
   boolean_t       first;
+  boolean_t       pre_codegen_diag;
   pfile_source_t *src;
   pfile_proc_t   *proc;
 
   first = BOOLEAN_TRUE;
+  pre_codegen_diag = BOOLEAN_FALSE;
 
   is_dead = 0;
   pfile_source_rewind(pf->src);
@@ -4309,6 +4311,26 @@ void pfile_cmd_dump(pfile_t *pf, const char *prog_name,
   pfile_cmd_arithmetic_check(pf);
   pfile_pointer_slot_bind_check(pf);
 
+  /* 12-bit text-support diagnostics are deferred until reachability has
+   * removed procedures the program never calls.  Codegen would otherwise
+   * hit the generic indirect-addressing error first; these are front-end
+   * errors, so log them before the backend runs. */
+  {
+    cmd_t       diag;
+    pfile_pos_t pos;
+
+    for (diag = pf->cmd_head; diag; diag = cmd_link_get(diag)) {
+      if (cmd_flag_test(diag, CMD_FLAG_PRE_CODEGEN_DIAG)
+          && (CMD_TYPE_LOG == cmd_type_get(diag))
+          && cmd_is_reachable(diag)) {
+        cmd_pos_get(diag, &pos);
+        pfile_statement_start_set(pf, &pos);
+        pfile_log(pf, cmd_log_type_get(diag), "%s", cmd_log_str_get(diag));
+        pre_codegen_diag = BOOLEAN_TRUE;
+      }
+    }
+  }
+
   if (pfile_alias_dump_enabled()) {
     pfile_alias_summary_build(pf);
     pfile_alias_summary_dump(pf, stderr);
@@ -4334,7 +4356,8 @@ void pfile_cmd_dump(pfile_t *pf, const char *prog_name,
       || pfile_alias_dump_enabled()) {
     pfile_alias_devirt_build(pf);
   }
-  if (pfile_flag_test(pf, PFILE_FLAG_DEBUG_CODEGEN)) {
+  if (pfile_flag_test(pf, PFILE_FLAG_DEBUG_CODEGEN)
+      && !pre_codegen_diag) {
     pf->vectors->pf_cmd_generate(pf, pf->cmd_head);
   }
   /* The CALL actual/formal pairs are attached by codegen (they drive the
@@ -4456,7 +4479,8 @@ void pfile_cmd_dump(pfile_t *pf, const char *prog_name,
       cmd_dump(cmd, pf->f_lst);
     }
     if (!is_dead) {
-      if (CMD_TYPE_LOG == cmd_type_get(cmd)) {
+      if ((CMD_TYPE_LOG == cmd_type_get(cmd))
+          && !cmd_flag_test(cmd, CMD_FLAG_PRE_CODEGEN_DIAG)) {
         pfile_log(pf, cmd_log_type_get(cmd), "%s", cmd_log_str_get(cmd));
       }
       if (pfile_flag_test(pf, PFILE_FLAG_DEBUG_CODEGEN)) {

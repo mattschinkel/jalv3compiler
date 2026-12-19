@@ -976,6 +976,13 @@ value_t jal_sem_str_load_emit_formal(pfile_t *pf, value_t val)
     value_release(base);
     return VALUE_NONE;
   }
+  /* A formal subscript needs the fixed-string dispatch when the actual is a
+   * fixed string; remember that the formal is subscripted so a plain
+   * byte-array actual can get a targeted 12-bit diagnostic instead of the
+   * backend's generic no-indirect refusal. */
+  if (jal_string_core_is_12bit(pf)) {
+    jal_string_formal_subscript_note(pf, value_variable_get(base));
+  }
   /* A run-time character subscript of a byte open-array formal can be
    * specialized to the 12-bit fixed-string dispatch when the callee is
    * cloned.  That lowering sets _string_error, so the cell/constants must

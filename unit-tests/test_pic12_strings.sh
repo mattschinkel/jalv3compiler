@@ -11,15 +11,19 @@
 # constant-position read/write dispatch with a guarded out-of-range), and
 # read-only open byte-array formals whose body uses COUNT and character
 # subscripts (for example print_string) when called with a direct fixed string.
-# Dynamic STRING, plain byte-array actuals, pointer formals, out/in-out
-# open-array formals, whole-string operations on an open-array formal, runtime
-# element indexing into an array of strings, runtime-length concatenation and
-# numeric conversion are gated or reported by the back end's no-indirect
-# diagnostic.
+# Dynamic STRING, pointer formals, out/in-out open-array formals, whole-string
+# operations on an open-array formal, runtime element indexing into an array of
+# strings, runtime-length concatenation and numeric conversion are gated or
+# reported by the back end's no-indirect diagnostic.  Plain byte-array actuals,
+# empty fixed strings, written-through read-only formals, whole arrays of
+# strings and pass-through wrappers get targeted front-end diagnostics; they
+# are deferred until reachability so an unused library helper does not fail a
+# compile.
 #
 # The front-end gate reports ONCE, at the construct, and keeps codegen from
-# running, so the user sees one line and gets no HEX.  The back-end
-# diagnostic is also pinned below.
+# running, so the user sees one line and gets no HEX.  Targeted diagnostics are
+# logged after dead-code removal and before codegen, so they also report once
+# and no HEX is written.  The back-end diagnostic is still pinned below.
 #
 # Boundary that must NOT move: a string LITERAL used as data (the device
 # files themselves carry `const byte PICTYPE[] = "12F508"`, and jallib uses
@@ -95,6 +99,27 @@ expect_clean() { # name file
     echo "FAIL $name: expected 0 errors, 0 warnings:"
     printf '%s\n' "$out" | grep -E "error|warning" | head -6 | sed 's/^/     /'
     fails=$((fails + 1))
+  fi
+}
+
+expect_warn() { # name file phrase
+  local name=$1 file=$2 phrase=$3 hits
+  run "$file"
+  hits=$(printf '%s\n' "$out" | grep -cF "$phrase")
+  if [[ "$rc" -ne 0 ]]; then
+    echo "FAIL $name: expected a compiling warning, got exit $rc:"
+    printf '%s\n' "$out" | tail -5 | sed 's/^/     /'
+    fails=$((fails + 1))
+  elif ! printf '%s\n' "$out" | grep -q "0 errors"; then
+    echo "FAIL $name: expected 0 errors:"
+    printf '%s\n' "$out" | grep -E "error" | head -6 | sed 's/^/     /'
+    fails=$((fails + 1))
+  elif [[ "$hits" -ne 1 ]]; then
+    echo "FAIL $name: expected exactly ONE '$phrase', got $hits:"
+    printf '%s\n' "$out" | grep -E "warning" | head -6 | sed 's/^/     /'
+    fails=$((fails + 1))
+  else
+    echo "ok   $name"
   fi
 }
 
@@ -298,7 +323,7 @@ p(arr)
 forever loop
 end loop
 EOF
-expect_gate "plain byte-array actual to an open-array formal on 12f508" "$WORK/openarray.jal" "$MSG_BACKEND"
+expect_gate "plain byte-array actual to an open-array formal on 12f508" "$WORK/openarray.jal" "12-bit core: cannot pass the plain byte array 'arr'"
 
 pic12_head "$WORK/openarrayout.jal"
 cat >> "$WORK/openarrayout.jal" << 'EOF'
@@ -311,6 +336,146 @@ forever loop
 end loop
 EOF
 expect_gate "fixed string to writable open-array formal on 12f508" "$WORK/openarrayout.jal" "writes through it would corrupt the string"
+
+pic12_head "$WORK/openarrayinwrite.jal"
+cat >> "$WORK/openarrayinwrite.jal" << 'EOF'
+var string*3 s = "abc"
+var volatile byte r = 0
+procedure p(byte in str[]) is
+   str[1] = 1
+   r = str[1]
+end procedure
+p(s)
+forever loop
+end loop
+EOF
+expect_gate "fixed string to a read-only open-array formal written through on 12f508" "$WORK/openarrayinwrite.jal" "is written through in the body"
+
+pic12_head "$WORK/openarrayinwritebyref.jal"
+cat >> "$WORK/openarrayinwritebyref.jal" << 'EOF'
+var string*3 s = "abc"
+var volatile byte r = 0
+procedure p(byref in str[]) is
+   str[1] = 1
+   r = str[1]
+end procedure
+p(s)
+forever loop
+end loop
+EOF
+expect_gate "fixed string to a byref open-array formal written through on 12f508" "$WORK/openarrayinwritebyref.jal" "is written through in the body"
+
+pic12_head "$WORK/emptyopen.jal"
+cat >> "$WORK/emptyopen.jal" << 'EOF'
+var volatile byte r = 0
+procedure p(byte in str[]) is
+   r = str[1]
+end procedure
+p("")
+forever loop
+end loop
+EOF
+expect_gate "empty fixed string to a value open-array formal on 12f508" "$WORK/emptyopen.jal" "empty (zero-capacity) fixed string"
+
+pic12_head "$WORK/emptyoptionalopen.jal"
+cat >> "$WORK/emptyoptionalopen.jal" << 'EOF'
+var volatile byte r = 0
+procedure p(byte in tag, optional byte in str[] default "abc") is
+   r = str[1]
+end procedure
+p(1, "")
+forever loop
+end loop
+EOF
+expect_gate "empty optional sentinel to a subscripted formal on 12f508" "$WORK/emptyoptionalopen.jal" "empty (zero-capacity) fixed string"
+
+pic12_head "$WORK/stringarraywhole.jal"
+cat >> "$WORK/stringarraywhole.jal" << 'EOF'
+const string*3 names[2] = {"abc","xyz"}
+var volatile byte r = 0
+procedure p(byte in str[]) is
+   r = str[0]
+end procedure
+p(names)
+forever loop
+end loop
+EOF
+expect_gate "whole array of strings to a value open-array formal on 12f508" "$WORK/stringarraywhole.jal" "array of strings cannot be passed as one text argument"
+
+pic12_head "$WORK/passthrough.jal"
+cat >> "$WORK/passthrough.jal" << 'EOF'
+var volatile byte r = 0
+procedure inner(byref in str[]) is
+   r = str[1]
+end procedure
+procedure wrapper(byref in str[]) is
+   inner(str)
+end procedure
+var string*3 s = "abc"
+wrapper(s)
+forever loop
+end loop
+EOF
+expect_gate "pass-through fixed-string wrapper on 12f508" "$WORK/passthrough.jal" "forwards an open-array formal"
+
+pic12_509_head "$WORK/psplain.jal"
+cat >> "$WORK/psplain.jal" << 'EOF'
+include print
+var byte buf[4] = {1,2,3,4}
+var volatile byte dev = 0
+print_string(dev, buf)
+forever loop
+end loop
+EOF
+expect_gate "print_string with a plain byte array on 12f509" "$WORK/psplain.jal" "cannot pass the plain byte array 'buf'"
+
+pic12_509_head "$WORK/psempty.jal"
+cat >> "$WORK/psempty.jal" << 'EOF'
+include print
+var volatile byte dev = 0
+print_string(dev, "")
+forever loop
+end loop
+EOF
+expect_gate "print_string with an empty fixed string on 12f509" "$WORK/psempty.jal" "empty (zero-capacity) fixed string"
+
+pic12_509_head "$WORK/psstringarray.jal"
+cat >> "$WORK/psstringarray.jal" << 'EOF'
+include print
+const string*3 names[2] = {"abc","xyz"}
+var volatile byte dev = 0
+print_string(dev, names)
+forever loop
+end loop
+EOF
+expect_gate "whole array of strings to print_string on 12f509" "$WORK/psstringarray.jal" "array of strings cannot be passed as one text argument"
+
+pic12_509_head "$WORK/unreachable.jal"
+cat >> "$WORK/unreachable.jal" << 'EOF'
+include print
+var byte buf[4] = {1,2,3,4}
+var volatile byte dev = 0
+procedure never() is
+   print_string(dev, buf)
+end procedure
+forever loop
+end loop
+EOF
+expect_clean "unsupported call in an unused 12-bit procedure stays dead" "$WORK/unreachable.jal"
+
+pic12_509_head "$WORK/stackwrap.jal"
+cat >> "$WORK/stackwrap.jal" << 'EOF'
+include print
+var string*3 s = "abc"
+var volatile byte dev = 0
+procedure do_print() is
+   print_string(dev, s)
+end procedure
+do_print()
+forever loop
+end loop
+EOF
+expect_warn "normal 12-bit print_string wrapper gets the stack hint" "$WORK/stackwrap.jal" "12-bit core: reduce the call depth"
 
 pic12_head "$WORK/concat.jal"
 cat >> "$WORK/concat.jal" << 'EOF'

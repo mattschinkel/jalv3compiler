@@ -136,26 +136,208 @@ send("0123456789ABCDEF")            -- exactly 16 characters</codeblock>
     or fail for lack of heap space. A too-long value is reported through
     _string_error as described above.</note>
 
-    <note>On the 12-bit PIC10/PIC12 core a fixed string is a static byte
-    array. Declaration, constant initialisation (including constant chains and
-    an array of fixed strings), <codeph>COUNT</codeph>, constant subscripts,
-    direct assignment and equality/inequality of fixed strings, all-constant
-    concatenation, fixed-width string formals (including staged literal
-    actuals), and runtime character indexing of a direct fixed string work. A
-    runtime character index uses a byte, word, or bit value and is emitted as
-    a constant-address dispatch over the string's capacity. An index outside
-    the capacity reads 0, leaves a write unchanged, and sets
-    <codeph>_string_error</codeph> to <codeph>string_error_range</codeph>. A
-    read-only open byte-array formal whose body uses <codeph>COUNT</codeph>
-    and character subscripts (for example <codeph>print_string</codeph>)
-    accepts a direct fixed-string actual: the call is specialized to a
-    fixed-width string formal for that capacity. Open-array formals outside
-    that read-only COUNT/character-subscript pattern (including OUT or IN OUT
-    formals, formals written through, whole-string uses, and plain byte-array
-    actuals), pointer formals, a runtime element index into an array of
-    strings, runtime-length concatenation, and numeric conversion still need
-    indirect addressing and are rejected with a diagnostic or the back end's
-    no-indirect error. Dynamic <codeph>STRING</codeph> remains
-    unsupported.</note>
+    <section id="pic12_text_support">
+      <title>PIC10/PIC12 (12-bit) text support</title>
+
+      <p>On a 12-bit PIC10/PIC12 core, text support is deliberately much
+      narrower than on 14- and 16-bit targets. The core has no FSR/INDF, no
+      TBLRD, no PCLATH, and only a two-level hardware stack. A fixed-capacity
+      string is still a static byte array at a known address, so operations
+      that the compiler can resolve to constant addresses work. This section
+      lists what text forms are supported on those parts and what is not
+      supported.</p>
+
+      <p><b>Supported forms.</b> The following work on a 12-bit core:</p>
+      <ul>
+        <li>Declarations and constant initialisation of fixed strings,
+        including constant chains and arrays of fixed strings;
+        <codeph>COUNT</codeph>; constant subscripts; direct assignment and
+        equality/inequality of fixed strings; and all-constant concatenation.</li>
+        <li>Fixed-width string formals with matching capacity, including
+        staged literal actuals.</li>
+        <li>Runtime character indexing of a direct fixed string. The index
+        may be a byte, word, or bit value; the compiler emits a
+        constant-address dispatch over the capacity. An index outside the
+        capacity reads 0, leaves a write unchanged, and sets
+        <codeph>_string_error</codeph> to
+        <codeph>string_error_range</codeph>.</li>
+        <li>A read-only open byte-array formal whose uses of the formal are
+        limited to <codeph>COUNT</codeph> and character subscripts (constant
+        or run-time), for example <codeph>print_string</codeph>, accepts a
+        direct fixed-string actual: a literal, a <codeph>CONST</codeph> or
+        <codeph>VAR</codeph> <codeph>STRING*N</codeph>, a constant element of
+        an array of strings, or a fixed-width string formal. The call is
+        specialized to a fixed-width copy of the procedure for each distinct
+        capacity. Both <codeph>byte in x[]</codeph> and
+        <codeph>byref in x[]</codeph> read-only formals are covered, and a
+        call may specialize more than one such formal when each actual is a
+        direct fixed string. "Read-only" here means the body does not store
+        through the formal; an
+        <codeph>IN</codeph> formal that stores through its local array copy is
+        covered by the written-through rule below.</li>
+        <li>A read-only open-array formal whose body uses only
+        <codeph>COUNT</codeph> (no character subscript) still accepts a plain
+        byte array and a zero-capacity string. It has no fixed-string
+        dispatch to specialize because it never accesses an element.</li>
+        <li><codeph>CONST BYTE</codeph> arrays initialized from strings
+        remain legal byte data (for example the device files'
+        <codeph>PICTYPE[] = "12F508"</codeph>); constant indexing still
+        works.</li>
+      </ul>
+
+      <p><b>Not supported.</b> The following are not supported. Each is
+      rejected by a compiler error; the specialized forms name the formal and
+      procedure, while the other forms use the existing 12-bit operation gate
+      or the no-indirect diagnostic:</p>
+      <ul>
+        <li>Dynamic <codeph>STRING</codeph> (heap) strings.</li>
+        <li>Pointer formals and general run-time pointers.</li>
+        <li><codeph>OUT</codeph> or <codeph>IN OUT</codeph> open-array
+        formals with a fixed-string actual: the compiler refuses the call
+        because writes through the formal would corrupt the string.</li>
+        <li>An <codeph>IN</codeph>-only open-array formal that writes through
+        the formal in its body. Only read-only formals are specialized; the
+        call is rejected with a message saying the formal is written
+        through.</li>
+        <li>A plain byte array (<codeph>VAR BYTE a[]</codeph> or
+        <codeph>CONST BYTE a[] = "..."</codeph>) passed to a read-only
+        open-array formal whose body subscripts the formal. Use a fixed
+        <codeph>STRING*N</codeph> or a string literal instead. This does not
+        apply to the <codeph>COUNT</codeph>-only formals above.</li>
+        <li>An empty (zero-capacity) fixed string passed to a subscripted
+        read-only open-array formal, including the empty optional-omission
+        sentinel. Use a non-empty <codeph>STRING*N</codeph> or a string
+        literal.</li>
+        <li>A whole array of strings passed as one text argument. The array
+        is a container, not a single string; pass a constant element such as
+        <codeph>words[1]</codeph>.</li>
+        <li>A wrapper procedure that accepts an open-array formal and
+        forwards that formal to another open-array formal. Specialization
+        cannot follow the forward; use a fixed-width wrapper formal
+        (<codeph>STRING*N IN s</codeph>) or call the inner procedure
+        directly.</li>
+        <li>A run-time element index into an array of strings. Only a
+        constant element index is accepted on a 12-bit part.</li>
+        <li>Whole-string operations through an open-array formal,
+        run-time-length concatenation, and numeric conversion. These are
+        rejected by the 12-bit operation gate.</li>
+        <li>An optional open-array default used because the caller omitted
+        the argument (rather than passing an actual). The default is not
+        specialized on 12-bit; pass the default string explicitly.</li>
+        <li>More than one distinct volatile-out device actual for the same
+        procedure (for example <codeph>print_string</codeph> on two different
+        ports). The 12-bit volatile-device helper would need an indirect
+        device address; use a 14-bit part for multi-device printing.</li>
+      </ul>
+
+      <p><b>One string or an array of strings.</b> Brackets after a name are
+      array dimensions. A brace initializer makes an array of strings; a
+      single literal without braces initializes one string. Both forms with
+      an inferred <codeph>[]</codeph> can look alike, so prefer the explicit
+      <codeph>STRING*N</codeph> form for a single string and the explicit
+      array dimension for an array:</p>
+      <codeblock>CONST STRING*3 one = "abc"                -- one string, capacity 3
+CONST STRING  inferred = "abc"           -- one string, capacity inferred
+CONST STRING  also_one[] = "abc"         -- one string (no brace list)
+CONST STRING  words[] = {"abc","xyz"}    -- array of 2 strings: use words[0]
+CONST STRING*3 fixed_words[2] = {"abc","xyz"}
+                                         -- array of 2 fixed strings:
+                                         -- use fixed_words[1]</codeblock>
+      <p>A brace list with one element (<codeph>{"abc"}</codeph>) is an
+      array of one string, so pass <codeph>name[0]</codeph>, not
+      <codeph>name</codeph>. A ragged constant array such as
+      <codeph>CONST STRING labels = {"abc","def","ghijkl"}</codeph> keeps
+      each element's exact capacity at a constant element index; the whole
+      array has no single-string meaning. The <codeph>[]</codeph> spelling
+      belongs in a formal declaration; at a call site, pass an element, for
+      example <codeph>words[1]</codeph>, not <codeph>words[]</codeph>.</p>
+
+      <p><b>print_string and the terminator.</b> A 12-bit
+      <codeph>print_string</codeph> with a fixed-string actual is
+      specialized in the same way as any other read-only open-array formal.
+      <codeph>COUNT</codeph> of a <codeph>VAR STRING*N</codeph> is N, not the
+      current text length, so a padded buffer is printed for all N bytes
+      unless a terminator stops it. Define
+      <codeph>print_string_terminator</codeph> before including
+      <codeph>print</codeph> to stop at a byte value; the library's
+      documented example is a zero terminator:</p>
+      <codeblock>include 12f509
+const byte print_string_terminator = 0
+include print
+var string*8 msg = "ready"      -- prints "ready", not all 8 bytes
+var volatile byte tx = 0
+print_string(tx, msg)
+forever loop
+end loop</codeblock>
+      <p>For a const string or a literal, COUNT is the text length. A direct
+      literal is the simplest form and needs no terminator:</p>
+      <codeblock>include 12f509
+include print
+var volatile byte tx = 0
+print_string(tx, "ready")
+forever loop
+end loop</codeblock>
+      <note>The 12-bit hardware stack is only two levels deep. A call from
+      the main program to <codeph>print_string</codeph> uses the second level
+      for its volatile-device helper. A normal wrapper around
+      <codeph>print_string</codeph> makes the depth three and triggers the
+      hardware-stack overflow diagnostic. Mark a small wrapper
+      <codeph>pragma inline</codeph> inside its body, or call
+      <codeph>print_string</codeph> directly from the main program.</note>
+      <codeblock>procedure show() is
+   pragma inline
+   print_string(tx, "ready")
+end procedure
+show()</codeblock>
+      <p>The compiler appends a 12-bit hint to a hardware-stack overflow
+      message, suggesting the same remedies. Inlining is suitable for a
+      small wrapper; a large inlined procedure can increase program size.</p>
+
+      <p><b>Optional omission and run-time indexing.</b> An optional
+      open-array formal whose argument is omitted uses its default after the
+      call's argument list has been parsed. That default is not specialized on
+      12-bit; pass the fixed string explicitly instead. A run-time element
+      index into an array of strings likewise falls back to the no-indirect
+      diagnostic. In both cases the compiler still rejects the program with a
+      proper error; the listed forms are simply outside the specialized
+      path.</p>
+
+      <p><b>JALv2 comparison.</b> JALv2 has no <codeph>STRING</codeph> /
+      <codeph>STRING*N</codeph> type. Its usual text idiom is a byte array or
+      a byte-array literal. On 12-bit parts, JALv2's
+      <codeph>print_string</codeph> with a byte array fails because the
+      library needs <codeph>_irp</codeph> and <codeph>_pclath</codeph>, and a
+      string literal actual fails because <codeph>_pclath</codeph> is
+      missing. A declaration such as <codeph>var string*3 s</codeph> is a
+      syntax error in JALv2. JALv3's fixed-string type and the per-call
+      specialization described here are therefore the supported 12-bit route,
+      not a regression of a JALv2 form that used to work. On 14- and 16-bit
+      targets plain byte arrays continue to use the generic open-array path;
+      fixed strings are an additional type.</p>
+
+      <p><b>Resources.</b> A <codeph>STRING*N</codeph> is N bytes of static
+      RAM, not heap. Each distinct capacity that reaches a specialized
+      open-array formal creates a fixed-width copy of that routine, so
+      combining capacities can save code. A run-time character index is a
+      constant-address dispatch over the capacity and grows with a large
+      capacity. The smallest 12-bit parts are tight: in a minimal 12F509
+      build, <codeph>print_string</codeph> with a fixed string used all 41
+      bytes of RAM at capacity 9, and capacity 10 did not fit. Some 10F parts
+      have even less RAM. Check the compiler's
+      <codeph>RAM: data used</codeph> and code-area report for the real
+      program.</p>
+
+      <p><b>Reachable code.</b> The targeted call-site diagnostics are
+      reported after the compiler has removed unreachable procedures. An
+      unused helper that contains one of these calls does not fail a 12-bit
+      build; this is what allows a program that includes a multi-purpose
+      library such as <codeph>print</codeph> to compile while using only its
+      fixed-string entry points. A call that is actually compiled and uses an
+      unsupported form is still rejected; the targeted diagnostics are
+      reported once, before code generation, and no HEX file is written.
+      Forms that are not specialized and reach the back end receive the
+      existing no-indirect diagnostic.</p>
+    </section>
+
   </body>
 </topic>

@@ -1093,6 +1093,18 @@ void pfile_cmd_log_add(pfile_t *pf, pfile_log_t plog, size_t sz,
   pfile_cmd_add(pf, cmd);
 }
 
+void pfile_cmd_log_add_flags(pfile_t *pf, pfile_log_t plog, size_t sz,
+  const char *str, flag_t flags)
+{
+  cmd_t cmd;
+
+  cmd = cmd_log_alloc(plog, sz, str);
+  if (cmd) {
+    cmd_flag_set_all(cmd, flags);
+  }
+  pfile_cmd_add(pf, cmd);
+}
+
 
 /*
  * NAME

@@ -3376,6 +3376,105 @@ static value_t jal_call_byref_scalar_view(pfile_t *pf, value_t actual)
   return buf;
 }
 
+
+/* A direct array of byte-sized elements is the JALv2 byte-array idiom.  It is
+ * not a fixed string, so the 12-bit open-array specialization has no capacity
+ * to use; only a formal that never subscripts its argument (COUNT-only) can
+ * still compile through the generic count path. */
+static boolean_t jal_call_actual_plain_byte_array(value_t val)
+{
+  variable_def_t        def;
+  variable_def_member_t mbr;
+  variable_def_t        elem;
+  variable_t            var;
+
+  if (!val || jal_string_is_fixed(val) || jal_string_is_dynamic(val)
+      || jal_string_pointer_is(val) || value_is_pointer(val)
+      || value_flag_test(val, VALUE_FLAG_STRING_RAGGED_VIEW)
+      || jal_string_ragged_array_p(val)) {
+    return BOOLEAN_FALSE;
+  }
+  def = value_def_get(val);
+  if (!def || (VARIABLE_DEF_TYPE_ARRAY != variable_def_type_get(def))
+      || variable_def_flag_test(def, VARIABLE_DEF_FLAG_OPENARRAY)) {
+    return BOOLEAN_FALSE;
+  }
+  mbr = variable_def_member_get(def);
+  if (!mbr || variable_def_member_link_get(mbr)) {
+    return BOOLEAN_FALSE;
+  }
+  elem = variable_def_member_def_get(mbr);
+  if (!elem
+      || (VARIABLE_DEF_TYPE_INTEGER != variable_def_type_get(elem))
+      || (1 != variable_def_sz_get(elem))
+      || variable_def_flag_test(elem, VARIABLE_DEF_FLAG_BIT)
+      || variable_def_flag_test(elem, VARIABLE_DEF_FLAG_STRING)) {
+    return BOOLEAN_FALSE;
+  }
+  var = value_variable_get(val);
+  if (var && (VARIABLE_NONE != var) && variable_is_pointer(var)) {
+    return BOOLEAN_FALSE;
+  }
+  return BOOLEAN_TRUE;
+}
+
+/* An array of fixed strings (e.g. `const string*3 words[2]`) is not one
+ * string argument.  Detect the homogeneous shape so the call site can say
+ * "index an element" instead of falling through to a type mismatch or the
+ * backend's no-indirect refusal.  Ragged arrays already have their own
+ * whole-array diagnostic. */
+static boolean_t jal_call_actual_array_of_strings(value_t val)
+{
+  variable_def_t        def;
+  variable_def_member_t mbr;
+  variable_def_t        elem;
+  variable_def_member_t embr;
+  variable_def_t        eedef;
+
+  if (!val || value_is_pointer(val)
+      || jal_string_pointer_is(val)
+      || jal_string_ragged_array_p(val)
+      || value_flag_test(val, VALUE_FLAG_STRING_RAGGED_VIEW)) {
+    return BOOLEAN_FALSE;
+  }
+  def = value_def_get(val);
+  if (!def || (VARIABLE_DEF_TYPE_ARRAY != variable_def_type_get(def))) {
+    return BOOLEAN_FALSE;
+  }
+  mbr = variable_def_member_get(def);
+  if (!mbr || variable_def_member_link_get(mbr)) {
+    return BOOLEAN_FALSE;
+  }
+  elem = variable_def_member_def_get(mbr);
+  if (!elem) {
+    return BOOLEAN_FALSE;
+  }
+  if (variable_def_flag_test(elem, VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
+    return BOOLEAN_FALSE;
+  }
+  if (VARIABLE_DEF_TYPE_ARRAY != variable_def_type_get(elem)) {
+    /* a single fixed string is an ARRAY whose element is the character;
+     * the STRING flag on that character does not make the value an array of
+     * strings */
+    return BOOLEAN_FALSE;
+  }
+  if (variable_def_flag_test(elem, VARIABLE_DEF_FLAG_STRING)) {
+    return BOOLEAN_TRUE;
+  }
+  embr = variable_def_member_get(elem);
+  eedef = embr ? variable_def_member_def_get(embr) : VARIABLE_DEF_NONE;
+  if (eedef) {
+    if (variable_def_flag_test(eedef,
+          VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
+      return BOOLEAN_FALSE;
+    }
+    if (variable_def_flag_test(eedef, VARIABLE_DEF_FLAG_STRING)) {
+      return BOOLEAN_TRUE;
+    }
+  }
+  return BOOLEAN_FALSE;
+}
+
 static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t def, size_t ii, size_t param_ct, value_t *parms, boolean_t need_ct, boolean_t need_tag, flag_t flags, value_t call_val, size_t *fix_mask, variable_const_t *fix_caps)
 {
   value_t val;
@@ -3386,10 +3485,14 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
   boolean_t      suppress_ptr_deref;
   boolean_t      opt_sentinel;
   boolean_t      fixed_candidate;
+  boolean_t      string_param_skip;
+  boolean_t      text_array_diag;
   value_t        str_rt_len = VALUE_NONE;
   unsigned       byref_tag = 0;
 
   fixed_candidate = BOOLEAN_FALSE;
+  string_param_skip = BOOLEAN_FALSE;
+  text_array_diag = BOOLEAN_FALSE;
   opt_sentinel = BOOLEAN_FALSE;
   suppress_ptr_deref = jal_formal_def_is_data_pointer_non_callable(
       def);
@@ -3532,9 +3635,120 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
       }
     }
   }
+  /* 12-bit text support: these are the forms that cannot be specialized
+   * and would otherwise fall through to the backend's generic no-indirect
+   * error (or, for a byref actual, the byref refusal).  Diagnose the
+   * supported forms at the call site instead. */
+  if (val
+      && fix_mask && fix_caps
+      && jal_string_core_is_12bit(pf)
+      && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(def))
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_OPENARRAY)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_STRING)
+      && variable_def_flag_test(def, VARIABLE_DEF_FLAG_IN)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_OUT)
+      && !variable_def_flag_test(def, VARIABLE_DEF_FLAG_VOLATILE)
+      && (ii > 0) && (ii < JAL_PROC_STRCLONE_MASK_BITS)
+      && call_val
+      && (VARIABLE_DEF_TYPE_FUNCTION == value_type_get(call_val))) {
+    pfile_proc_t         *callee;
+    variable_def_member_t pmbr;
+    variable_def_t        pdef;
+    value_t               fval;
+    variable_t            fvar;
+    variable_const_t      cap;
+    boolean_t             read_only;
+    boolean_t             subscripted;
+    boolean_t             fixed_actual;
+    boolean_t             plain_array;
+    boolean_t             string_array;
+    char                  msg[512];
+
+    callee      = value_proc_get(call_val);
+    pmbr        = variable_def_member_get(def);
+    pdef        = pmbr ? variable_def_member_def_get(pmbr)
+      : VARIABLE_DEF_NONE;
+    fval        = VALUE_NONE;
+    fvar        = VARIABLE_NONE;
+    read_only   = BOOLEAN_FALSE;
+    subscripted = BOOLEAN_FALSE;
+    fixed_actual = BOOLEAN_FALSE;
+    plain_array = BOOLEAN_FALSE;
+    string_array = BOOLEAN_FALSE;
+    if (callee && (PFILE_PROC_NONE != callee) && pdef
+        && (VARIABLE_DEF_TYPE_INTEGER == variable_def_type_get(pdef))
+        && (1 == variable_def_sz_get(pdef))
+        && !variable_def_flag_test(pdef, VARIABLE_DEF_FLAG_BIT)
+        && (ii <= pfile_proc_param_ct_get(callee))) {
+      fval = pfile_proc_param_get(callee, ii);
+      fvar = fval ? value_variable_get(fval) : VARIABLE_NONE;
+      if (fvar && (VARIABLE_NONE != fvar)) {
+        read_only = jal_string_formal_stored_get(callee, fvar)
+          ? BOOLEAN_FALSE : BOOLEAN_TRUE;
+        subscripted = jal_string_formal_subscripted_get(callee, fvar);
+      }
+    }
+    if (fvar && (VARIABLE_NONE != fvar)) {
+      string_array = jal_call_actual_array_of_strings(val);
+      fixed_actual = jal_string_12bit_fixed_runtime_base_p(pf, val);
+      plain_array  = jal_call_actual_plain_byte_array(val);
+      if (string_array) {
+        sprintf(msg,
+          "12-bit core: an array of strings cannot be passed as one text "
+          "argument to open-array formal '%s' of '%s'; pass a constant "
+          "element", variable_name_get(fvar),
+          pfile_proc_tag_get(callee));
+        pfile_cmd_log_add_flags(pf, PFILE_LOG_ERR, strlen(msg), msg,
+            CMD_FLAG_PRE_CODEGEN_DIAG);
+        string_param_skip = BOOLEAN_TRUE;
+        text_array_diag = BOOLEAN_TRUE;
+      } else if (fixed_actual) {
+        cap = (variable_const_t) value_ct_get(val);
+        if (!read_only) {
+          sprintf(msg,
+            "12-bit core: open-array formal '%s' of '%s' is written "
+            "through in the body; only read-only formals are specialized "
+            "on this core", variable_name_get(fvar),
+            pfile_proc_tag_get(callee));
+          pfile_cmd_log_add_flags(pf, PFILE_LOG_ERR, strlen(msg), msg,
+            CMD_FLAG_PRE_CODEGEN_DIAG);
+          string_param_skip = BOOLEAN_TRUE;
+        } else if ((0 == cap) && subscripted) {
+          sprintf(msg,
+            "12-bit core: cannot pass an empty (zero-capacity) fixed "
+            "string to open-array formal '%s' of '%s'; use a non-empty "
+            "STRING*N or a string literal",
+            variable_name_get(fvar), pfile_proc_tag_get(callee));
+          pfile_cmd_log_add_flags(pf, PFILE_LOG_ERR, strlen(msg), msg,
+              CMD_FLAG_PRE_CODEGEN_DIAG);
+          string_param_skip = BOOLEAN_TRUE;
+        }
+      } else if (plain_array) {
+        if (!read_only) {
+          sprintf(msg,
+            "12-bit core: open-array formal '%s' of '%s' is written "
+            "through in the body; only read-only formals are specialized "
+            "on this core", variable_name_get(fvar),
+            pfile_proc_tag_get(callee));
+          pfile_cmd_log_add_flags(pf, PFILE_LOG_ERR, strlen(msg), msg,
+            CMD_FLAG_PRE_CODEGEN_DIAG);
+          string_param_skip = BOOLEAN_TRUE;
+        } else if (subscripted) {
+          sprintf(msg,
+            "12-bit core: cannot pass the plain byte array '%s' to "
+            "open-array formal '%s' of '%s'; use a fixed STRING*N or a "
+            "string literal", value_name_get(val),
+            variable_name_get(fvar), pfile_proc_tag_get(callee));
+          pfile_cmd_log_add_flags(pf, PFILE_LOG_ERR, strlen(msg), msg,
+            CMD_FLAG_PRE_CODEGEN_DIAG);
+          string_param_skip = BOOLEAN_TRUE;
+        }
+      }
+    }
+  }
   if (variable_def_flag_test(def, VARIABLE_DEF_FLAG_BYREF)) {
     byref_tag = jal_call_byref_tag(val);
-    if (!fixed_candidate) {
+    if (!fixed_candidate && !string_param_skip) {
       value_t view;
 
       view = jal_call_byref_scalar_view(pf, val);
@@ -3616,6 +3830,7 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
    * snapshot.  Value array formals (e.g. `byte in str[]`) keep the
    * snapshot. */
   if (!fixed_candidate
+      && !string_param_skip
       && val
       && (VARIABLE_DEF_TYPE_POINTER == variable_def_type_get(def))
       && (value_dflag_test(val, VARIABLE_DEF_FLAG_STRING)
@@ -3773,7 +3988,7 @@ static void jal_call_in_param_parse(pfile_t *pf, const char *ptr, variable_def_t
            VARIABLE_DEF_FLAG_STRING | VARIABLE_DEF_FLAG_STRING_DYNAMIC)) {
     value_dereference(val);
   }
-  if (ii < param_ct) {
+  if (!text_array_diag && (ii < param_ct)) {
     vdef = value_def_get(val);
     ok = variable_def_type_is_number(variable_def_type_get(def))
             && value_is_number(val);
@@ -4444,9 +4659,18 @@ static value_t jal_parse_call_impl(pfile_t *pf, value_t call_val,
           call_val = VALUE_NONE;
         }
       } else {
-        pfile_log(pf, PFILE_LOG_ERR,
-            "cannot create the fixed-width string clone of '%s'",
-            callee ? pfile_proc_tag_get(callee) : "?");
+        if (callee && (PFILE_PROC_NONE != callee)
+            && !jal_proc_strclone_passon_ok(pf, callee, fix_mask,
+                BOOLEAN_TRUE)) {
+          pfile_log(pf, PFILE_LOG_ERR,
+            "12-bit core: cannot specialize '%s' for a fixed-string actual "
+            "because it forwards an open-array formal to another "
+            "open-array formal", pfile_proc_tag_get(callee));
+        } else {
+          pfile_log(pf, PFILE_LOG_ERR,
+              "cannot create the fixed-width string clone of '%s'",
+              callee ? pfile_proc_tag_get(callee) : "?");
+        }
         call_val = VALUE_NONE;
       }
     }

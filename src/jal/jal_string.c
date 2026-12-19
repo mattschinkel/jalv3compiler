@@ -101,6 +101,13 @@ typedef struct jal_string_state_ {
   jal_string_grow_ent_t *formal_store;
   size_t               formal_store_used;
   size_t               formal_store_alloc;
+  /* READ SUBSCRIPTS OF OPEN-ARRAY FORMALS: (procedure, formal variable)
+   * pairs noted when a body subscripts the formal.  A plain byte-array actual
+   * can still work through the COUNT-only path; a formal that is subscripted
+   * needs the fixed-string dispatch on 12-bit and its diagnostic. */
+  jal_string_grow_ent_t *formal_subscript;
+  size_t               formal_subscript_used;
+  size_t               formal_subscript_alloc;
   jal_string_ragged_ent_t *ragged;
   size_t               ragged_used;
   size_t               ragged_alloc;
@@ -120,6 +127,7 @@ void jal_string_state_reset(void)
   free(jal_string_state.ragged);
   free(jal_string_state.heap_use);
   free(jal_string_state.formal_store);
+  free(jal_string_state.formal_subscript);
   memset(&jal_string_state, 0, sizeof(jal_string_state));
 }
 
@@ -2530,6 +2538,59 @@ boolean_t jal_string_formal_stored_get(pfile_proc_t *proc, variable_t var)
   for (ii = 0; ii < jal_string_state.formal_store_used; ii++) {
     if ((jal_string_state.formal_store[ii].proc == proc)
         && (jal_string_state.formal_store[ii].var == var)) {
+      return BOOLEAN_TRUE;
+    }
+  }
+  return BOOLEAN_FALSE;
+}
+
+/* note (or query) that the ACTIVE procedure's body reads a character/element
+ * through the open-array formal whose variable is VAR.  This is separate from
+ * a body store; a COUNT-only formal has neither note. */
+void jal_string_formal_subscript_note(pfile_t *pf, variable_t var)
+{
+  pfile_proc_t *proc;
+  size_t        ii;
+
+  proc = pfile_proc_active_get(pf);
+  if (!proc || (PFILE_PROC_NONE == proc) || !var
+      || (VARIABLE_NONE == var)) {
+    return;
+  }
+  for (ii = 0; ii < jal_string_state.formal_subscript_used; ii++) {
+    if ((jal_string_state.formal_subscript[ii].proc == proc)
+        && (jal_string_state.formal_subscript[ii].var == var)) {
+      return;
+    }
+  }
+  if (jal_string_state.formal_subscript_used
+      == jal_string_state.formal_subscript_alloc) {
+    size_t                 resize;
+    jal_string_grow_ent_t *tmp;
+
+    resize = jal_string_state.formal_subscript_alloc
+      ? 2 * jal_string_state.formal_subscript_alloc : 16;
+    tmp = realloc(jal_string_state.formal_subscript, resize * sizeof(*tmp));
+    if (!tmp) {
+      return;
+    }
+    jal_string_state.formal_subscript       = tmp;
+    jal_string_state.formal_subscript_alloc = resize;
+  }
+  jal_string_state.formal_subscript[jal_string_state.formal_subscript_used].proc
+    = proc;
+  jal_string_state.formal_subscript[jal_string_state.formal_subscript_used].var
+    = var;
+  jal_string_state.formal_subscript_used++;
+}
+
+boolean_t jal_string_formal_subscripted_get(pfile_proc_t *proc, variable_t var)
+{
+  size_t ii;
+
+  for (ii = 0; ii < jal_string_state.formal_subscript_used; ii++) {
+    if ((jal_string_state.formal_subscript[ii].proc == proc)
+        && (jal_string_state.formal_subscript[ii].var == var)) {
       return BOOLEAN_TRUE;
     }
   }

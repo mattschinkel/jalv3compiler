@@ -8,11 +8,13 @@
 # errors from deep inside the emitter.
 #
 # What this pin proves:
-#   1. the refusal is ONE diagnostic, naming the core's limit
-#      ("12-bit core: no indirect addressing ..."), for every shape that
-#      needs indirection -- a runtime array index, a pointer-to-array index,
-#      and a byref view of a const array (which takes the 14-bit table
-#      lowering) -- and on every 12-bit family member tested (12F509, 10F200);
+#   1. the refusal is ONE diagnostic for every shape that needs indirection --
+#      a runtime array index, a pointer-to-array index, and a byref view of a
+#      const array (which takes the 14-bit table lowering) -- and on every
+#      12-bit family member tested (12F509, 10F200).  The runtime-index and
+#      pointer shapes use the core's "no indirect addressing" diagnostic; the
+#      byref plain-byte-array call now uses the more specific call-site
+#      plain-byte-array diagnostic (and still must not leak _pclath);
 #   2. the old noise is gone (no "'_irp' not found" and no "'_pclath' not
 #      found" anywhere);
 #   3. the refusal is a CAPABILITY, not a blanket ban: a constant index on the
@@ -75,8 +77,8 @@ gen_byref_view() { # $1 device, $2 file: byref view of a const array
   } > "$2"
 }
 
-check_refusal() { # $1 device, $2 label, $3 generator
-  local dev=$1 label=$2 gen=$3 src log nerr rc
+check_refusal() { # $1 device, $2 label, $3 generator [expected phrase]
+  local dev=$1 label=$2 gen=$3 want=${4:-"12-bit core: no indirect addressing"} src log nerr rc
   src="$WORK/${label}_$dev.jal"
   log="$WORK/${label}_$dev.log"
   "$gen" "$dev" "$src"
@@ -84,7 +86,7 @@ check_refusal() { # $1 device, $2 label, $3 generator
   rc=$?
   nerr=$(grep -c ": error: " "$log" 2>/dev/null || true)
   if [ "$rc" -ne 0 ] && [ "${nerr:-0}" -eq 1 ] \
-      && grep -q "12-bit core: no indirect addressing" "$log"; then
+      && grep -q "$want" "$log"; then
     echo "ok   $dev $label: one capability diagnostic"
   else
     echo "FAIL: $dev $label: expected exactly one capability diagnostic (rc=$rc errors=${nerr:-?})"
@@ -125,11 +127,12 @@ check_refusal 12f509 dyn gen_dyn
 check_refusal 12f509 ptr gen_ptr
 check_refusal 10f200 dyn gen_dyn
 check_refusal 10f200 ptr gen_ptr
-# A byref view of a CONST array takes the 14-bit table lowering (PCLATH);
-# it is a pointer access too, so it must refuse with the same capability
-# message instead of leaking "'_pclath' not found".
-check_refusal 12f509 byref gen_byref_view
-check_refusal 10f200 byref gen_byref_view
+# A byref view of a CONST byte array takes the 14-bit table lowering (PCLATH)
+# on a wider core.  On 12-bit the new call-site plain-byte-array diagnostic
+# catches this before the byref view; the pin still requires one refusal and
+# no leaked "'_pclath' not found" / "'_irp' not found" lines.
+check_refusal 12f509 byref gen_byref_view "cannot pass the plain byte array 'm1'"
+check_refusal 10f200 byref gen_byref_view "cannot pass the plain byte array 'm1'"
 # 3. a constant index is still legal on the 12-bit part
 check_compiles 12f509 const gen_const
 check_compiles 10f200 const gen_const
