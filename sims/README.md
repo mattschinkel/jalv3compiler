@@ -56,9 +56,15 @@ about 3 s each and declare 5 s.
 * `_regression_<feature>_body.jal` — family-neutral bodies (`bit2d`,
   `boundary`, `crc`, `dead_code`, `concat_expr`, `const_table_subscript`,
   `delay_timing`, `eeprom`, `fixed_string`, `float_ieee`, `indirect_args`,
-  `large_array`, `multidim_array`, `multidim_wide`, `native_bit_array`,
-  `optional`, `optsem`, `ptr_*`, `sdiv`, `string_subscript`, `tail_return`,
-  `task_locals`, `taskctl`, `wide_*`).
+  `large_array`, `large_array_crc`, `multidim_array`, `multidim_wide`,
+  `native_bit_array`, `optional`, `optsem`, `ptr_*`, `sdiv`,
+  `string_subscript`, `tail_return`, `task_locals`, `taskctl`, `wide_*`).
+
+`_regression_large_array_crc_body.jal` is the full-array CRC companion: the
+wrapper sets `LARGE_CRC_SIZE` and `LARGE_CRC_EXPECT`, the body writes every
+element while accumulating CRC-16/CCITT, then reads the whole array back and
+recomputes the CRC.  It is the native-array companion to the 100-byte
+`large_array` pseudo-array body above.
 
 The 32-bit engines reuse the family-neutral bodies and *either* the `pic14_*`
 bodies (where the logic is core-agnostic) *or* their own `_regression_pic32_*`

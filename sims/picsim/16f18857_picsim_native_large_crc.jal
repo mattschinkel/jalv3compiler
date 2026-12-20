@@ -1,0 +1,31 @@
+-- ------------------------------------------------------
+-- Title: 16F18857 picsim witness — full-array CRC of a 400-byte native array
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The 14H native array spans several banks.  The wrapper writes all 400
+--    elements while updating CRC-16/CCITT, then reads the entire array back
+--    and recomputes the CRC; both CRCs are pinned to the precomputed pattern
+--    value, as are the two comparison flags.
+--
+-- @picsim_validate begin
+-- steps: 5000000
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v__check_step 2
+-- expect word v__lacrc_write_crc 0x7491
+-- expect word v__lacrc_read_crc 0x7491
+-- expect byte v__lacrc_write_ok 1
+-- expect byte v__lacrc_read_ok 1
+-- expect byte v__lacrc_same 1
+-- @picsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f18857_device
+include regression
+
+const dword LARGE_CRC_SIZE = 400
+const word  LARGE_CRC_EXPECT = 0x7491
+
+include _regression_large_array_crc_body

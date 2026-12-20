@@ -1,0 +1,33 @@
+-- ------------------------------------------------------
+-- Title: 18F26K22 gpsim witness — full-array CRC of a 600-byte native array
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    A 600-byte native array spans three PIC18 data banks.  The wrapper
+--    writes every element while updating CRC-16/CCITT, then reads the whole
+--    array back and recomputes the CRC.  The expected CRC is precomputed for
+--    the deterministic pattern, so both the write and readback passes are
+--    checked over every byte, not just at bank boundaries.
+--
+-- @gpsim_validate begin
+-- steps: 5000000
+-- frequency_hz: auto
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v__check_step 2
+-- expect word_le v__lacrc_write_crc 0xA6FE
+-- expect word_le v__lacrc_read_crc 0xA6FE
+-- expect byte v__lacrc_write_ok 1
+-- expect byte v__lacrc_read_ok 1
+-- expect byte v__lacrc_same 1
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_18f26k22_device
+include regression
+
+const dword LARGE_CRC_SIZE = 600
+const word  LARGE_CRC_EXPECT = 0xA6FE
+
+include _regression_large_array_crc_body

@@ -1,0 +1,34 @@
+-- ------------------------------------------------------
+-- Title: 16F887 gpsim witness — full-array CRC of a 300-byte native array
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    A 300-byte native array crosses the classic 14-bit GPR banks and SFR
+--    holes.  Write all 300 elements while updating CRC-16/CCITT, then read
+--    the whole array back and recompute the CRC.  Both CRCs must equal the
+--    precomputed pattern CRC, so a wrong chunk map, a truncated index, or a
+--    lost write-back byte changes the verdict even when the boundary bytes
+--    still look correct.
+--
+-- @gpsim_validate begin
+-- steps: 2500000
+-- frequency_hz: auto
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v__check_step 2
+-- expect word_le v__lacrc_write_crc 0x9536
+-- expect word_le v__lacrc_read_crc 0x9536
+-- expect byte v__lacrc_write_ok 1
+-- expect byte v__lacrc_read_ok 1
+-- expect byte v__lacrc_same 1
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+const dword LARGE_CRC_SIZE = 300
+const word  LARGE_CRC_EXPECT = 0x9536
+
+include _regression_large_array_crc_body

@@ -1,0 +1,32 @@
+-- ------------------------------------------------------
+-- Title: PIC32MX270F256B compiler regression — full-array CRC of a 512-byte array
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    Flat 32-bit memory: the array exceeds 255 elements.  The wrapper writes
+--    all 512 bytes while updating CRC-16/CCITT, stores the write CRC, reads
+--    the whole array back, recomputes the CRC, and compares both passes with
+--    the precomputed pattern value.
+--
+-- @sim_validate begin
+-- duration_s: 2.0
+-- machine: pic32mx7-explorer16
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v__check_step 2
+-- expect word_le v__lacrc_write_crc 0x6B2F
+-- expect word_le v__lacrc_read_crc 0x6B2F
+-- expect byte v__lacrc_write_ok 1
+-- expect byte v__lacrc_read_ok 1
+-- expect byte v__lacrc_same 1
+-- @sim_validate end
+-- ------------------------------------------------------
+
+include regression_32mx270f256b_device
+include regression_pic32
+
+const dword LARGE_CRC_SIZE = 512
+const word  LARGE_CRC_EXPECT = 0x6B2F
+
+include _regression_large_array_crc_body

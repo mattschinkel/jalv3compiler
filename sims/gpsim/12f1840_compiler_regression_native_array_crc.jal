@@ -1,0 +1,36 @@
+-- ------------------------------------------------------
+-- Title: 12F1840 compiler regression — full-array CRC of a bank-crossing native array
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The 12F1840 has 256 bytes of GPR, 240 usable after the shared access
+--    window, so a >255-element native array cannot fit.  This wrapper uses
+--    the largest practical bank-crossing native array (200 bytes) and the
+--    full-array CRC body: every element is written while the CRC is
+--    accumulated, then the entire array is read back and the CRC recomputed.
+--    The 200-byte array crosses the 96-byte bank runs, exercising the
+--    chunk/IRP walk while still leaving room for the CRC state and the
+--    regression checkpoints.
+--
+-- @gpsim_validate begin
+-- steps: 1500000
+-- frequency_hz: auto
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v__check_step 2
+-- expect word_le v__lacrc_write_crc 0xA01A
+-- expect word_le v__lacrc_read_crc 0xA01A
+-- expect byte v__lacrc_write_ok 1
+-- expect byte v__lacrc_read_ok 1
+-- expect byte v__lacrc_same 1
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_12f1840_device
+include regression
+
+const dword LARGE_CRC_SIZE = 200
+const word  LARGE_CRC_EXPECT = 0xA01A
+
+include _regression_large_array_crc_body

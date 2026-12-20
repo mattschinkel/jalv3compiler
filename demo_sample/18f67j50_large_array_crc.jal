@@ -1,0 +1,116 @@
+-- Title: PIC18F67J50 native large-array CRC bench witness
+-- Author: Matthew Schinkel
+-- Compiler: 3.0a1
+--
+-- This file is part of jallib (https://github.com/jallib/jallib)
+-- Released under the BSD license (http://www.opensource.org/licenses/bsd-license.php)
+--
+-- Description: 512-element native array on the classic PIC18F67J50 bench
+--              board (48 MHz INTOSC+PLL, UART1 at 115200).  The program
+--              writes every element while accumulating CRC-16/CCITT, then
+--              reads the entire array back and recomputes the CRC.  The
+--              verdict is printed on the FTDI console and repeated once per
+--              second; RG2 is ON only for a pass.  This is the bench-only
+--              runtime witness for the PIC18F67J50, which has no gpsim model.
+--
+--              Pattern: element n = 3 + 7*n (mod 256), n = 0..511.
+--              Expected CRC: 0x6B2F.
+--
+-- Requires: 18f67j50 with UART1 on RC6/RC7 and the bench FTDI.
+
+include 18f67j50
+
+pragma target clock 48_000_000
+pragma target OSC      INTOSC_NOCLKOUT_PLL
+pragma target PLLDIV   P2
+pragma target CPUDIV   P1
+pragma target WDT      CONTROL
+pragma target XINST    DISABLED
+pragma target DEBUG    DISABLED
+pragma target FCMEN    DISABLED
+pragma target IESO     DISABLED
+
+WDTCON_SWDTEN = OFF
+OSCCON_SCS = 0
+OSCTUNE_PLLEN = TRUE
+
+enable_digital_io()
+_usec_delay(100_000)
+
+alias led1 is pin_G2
+pin_G2_direction = TRUE
+
+const serial_hw_baudrate = 115_200
+include serial_hardware
+serial_hw_init()
+alias serial_data is serial_hw_data
+
+include print
+include format
+
+const word LARGE_CRC_EXPECT = 0x6B2F
+
+var byte arr[512]
+var word crc_state
+var word crc_write
+var word crc_read
+var word idx
+var byte seed
+
+procedure crc_update(byte in data) is
+   var byte k
+
+   crc_state = crc_state ^ (word(data) << 8)
+   for 8 using k loop
+      if (crc_state & 0x8000) != 0 then
+         crc_state = (crc_state << 1) ^ 0x1021
+      else
+         crc_state = crc_state << 1
+      end if
+   end loop
+end procedure
+
+-- Write every element and accumulate the CRC over the values written.
+crc_state = 0x0000
+seed = 3
+for count(arr) using idx loop
+   arr[idx] = seed
+   crc_update(seed)
+   seed = seed + 7
+end loop
+crc_write = crc_state
+
+-- Read every element back and recompute the CRC over the array contents.
+crc_state = 0x0000
+for count(arr) using idx loop
+   crc_update(arr[idx])
+end loop
+crc_read = crc_state
+
+print_string(serial_data, "J50_LARGE_CRC\r\n")
+print_string(serial_data, "  write:  ")
+print_word_hex(serial_data, crc_write)
+print_crlf(serial_data)
+print_string(serial_data, "  read:   ")
+print_word_hex(serial_data, crc_read)
+print_crlf(serial_data)
+print_string(serial_data, "  expect: ")
+print_word_hex(serial_data, LARGE_CRC_EXPECT)
+print_crlf(serial_data)
+
+if (crc_write == LARGE_CRC_EXPECT) & (crc_read == crc_write) then
+   print_string(serial_data, "J50_LARGE_CRC PASS\r\n")
+   led1 = ON
+else
+   print_string(serial_data, "J50_LARGE_CRC FAIL\r\n")
+   led1 = OFF
+end if
+
+forever loop
+   _usec_delay(1_000_000)
+   if (crc_write == LARGE_CRC_EXPECT) & (crc_read == crc_write) then
+      print_string(serial_data, "J50_LARGE_CRC PASS\r\n")
+   else
+      print_string(serial_data, "J50_LARGE_CRC FAIL\r\n")
+   end if
+end loop

@@ -1,0 +1,102 @@
+-- Title: Full-array CRC regression body for native arrays (include-only)
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    Writes a deterministic byte pattern to every element of one native
+--    byte array while updating a CRC-16/CCITT (poly 0x1021, init 0x0000,
+--    no reflection), then reads the entire array back and recomputes the
+--    CRC.  Both the write-side CRC and the read-side CRC must equal the
+--    precomputed LARGE_CRC_EXPECT for the wrapper's LARGE_CRC_SIZE, and
+--    they must equal each other.  Two checkpoints: one after the write
+--    pass and one after the readback pass.
+--
+--    The array and the per-target size live in the top-level wrapper.
+--    Define LARGE_CRC_SIZE and LARGE_CRC_EXPECT before including this file,
+--    then include regression_<device>_device and the matching regression
+--    helper.  The pattern is byte 3 + 7*n (mod 256), n = 0..size-1.
+--
+--    This is the full-array counterpart to the spot-check native-array
+--    witnesses: a misplaced byte, a wrong bank/chunk map, a truncated
+--    index, or a lost write-back byte changes the read CRC even when the
+--    first and last elements still look plausible.
+
+if !defined(LARGE_CRC_SIZE) then
+   _error "large-array CRC body: define LARGE_CRC_SIZE before include"
+end if
+if !defined(LARGE_CRC_EXPECT) then
+   _error "large-array CRC body: define LARGE_CRC_EXPECT before include"
+end if
+
+var byte _lacrc_buf[LARGE_CRC_SIZE]
+var word _lacrc_state
+var word _lacrc_index
+var byte _lacrc_seed
+
+var volatile word _lacrc_write_crc = 0
+var volatile word _lacrc_read_crc = 0
+var volatile byte _lacrc_write_ok = 0
+var volatile byte _lacrc_read_ok = 0
+var volatile byte _lacrc_same = 0
+
+--------------------------------------------------------------------------------
+procedure _lacrc_update(byte in _b) is
+   var byte _k
+
+   _lacrc_state = _lacrc_state ^ (word(_b) << 8)
+   for 8 using _k loop
+      if (_lacrc_state & 0x8000) != 0 then
+         _lacrc_state = (_lacrc_state << 1) ^ 0x1021
+      else
+         _lacrc_state = _lacrc_state << 1
+      end if
+   end loop
+end procedure
+
+--------------------------------------------------------------------------------
+procedure _lacrc_run() is
+   regression_begin_run()
+
+   -- Pass 1: write every element and update the CRC with the value written.
+   _lacrc_state = 0x0000
+   _lacrc_seed = 3
+   for count(_lacrc_buf) using _lacrc_index loop
+      _lacrc_buf[_lacrc_index] = _lacrc_seed
+      _lacrc_update(_lacrc_seed)
+      _lacrc_seed = _lacrc_seed + 7
+   end loop
+   _lacrc_write_crc = _lacrc_state
+
+   if _lacrc_write_crc == LARGE_CRC_EXPECT then
+      _lacrc_write_ok = 1
+   else
+      _check_failed = true
+   end if
+   regression_checkpoint()
+
+   -- Pass 2: read the whole array back and recompute the CRC.
+   _lacrc_state = 0x0000
+   for count(_lacrc_buf) using _lacrc_index loop
+      _lacrc_update(_lacrc_buf[_lacrc_index])
+   end loop
+   _lacrc_read_crc = _lacrc_state
+
+   if _lacrc_read_crc == _lacrc_write_crc then
+      _lacrc_same = 1
+   else
+      _check_failed = true
+   end if
+   if _lacrc_read_crc == LARGE_CRC_EXPECT then
+      _lacrc_read_ok = 1
+   else
+      _check_failed = true
+   end if
+   regression_checkpoint()
+
+   regression_pass_led_if_clean()
+end procedure
+
+_lacrc_run()
+
+forever loop
+end loop

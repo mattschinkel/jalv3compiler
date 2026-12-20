@@ -1,0 +1,31 @@
+-- ------------------------------------------------------
+-- Title: 18F4620 gpsim witness — full-array CRC of a 512-byte native array
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    A 512-byte native array covers two 256-byte PIC18 data banks.  The
+--    write pass fills every element while accumulating CRC-16/CCITT; the
+--    readback pass recomputes the CRC over the whole array.  Both CRCs and
+--    the two comparison flags are pinned to the precomputed pattern.
+--
+-- @gpsim_validate begin
+-- steps: 4000000
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v__check_step 2
+-- expect word_le v__lacrc_write_crc 0x6B2F
+-- expect word_le v__lacrc_read_crc 0x6B2F
+-- expect byte v__lacrc_write_ok 1
+-- expect byte v__lacrc_read_ok 1
+-- expect byte v__lacrc_same 1
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+
+const dword LARGE_CRC_SIZE = 512
+const word  LARGE_CRC_EXPECT = 0x6B2F
+
+include _regression_large_array_crc_body
