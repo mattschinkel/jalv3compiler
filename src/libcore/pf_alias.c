@@ -2239,6 +2239,12 @@ static void alias_droparg_scan(pfile_t *pf)
       alias_droparg_mark_stack(stack, depth, cmd_brproc_get(cmd),
           DROPARG_TARGET);
       ct = cmd_brproc_param_ct_get(cmd);
+      /* parameter 0 is the return slot: a call that returns directly into
+       * an out formal writes that formal even when its owner never reads
+       * it.  Mark it like any other assignment; the argument loop below
+       * starts at 1 for the same reason. */
+      alias_droparg_mark_stack(stack, depth,
+          cmd_brproc_param_get(cmd, 0), DROPARG_OTHER);
       for (ii = 1; ii < ct; ii++) {
         alias_droparg_mark_stack(stack, depth,
             cmd_brproc_param_get(cmd, ii), DROPARG_PASSON);

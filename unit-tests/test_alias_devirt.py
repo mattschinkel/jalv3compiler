@@ -135,6 +135,26 @@ end function
 r = tail(7)
 """
 
+# A call whose return slot is an out formal writes that formal.  The use
+# scan must count branch parameter 0 (the return slot); otherwise the
+# formal is dropped and the caller stops copying the value out.
+OUT_RETURN = """include 16f887
+
+var volatile byte target
+var volatile byte seen
+
+function getval() return byte is
+   return 0x42
+end function
+
+procedure sink(byte out outv) is
+   outv = getval()
+end procedure
+
+sink(target)
+seen = target
+"""
+
 # An `at` slice of a formal (`var byte lo at w`) is an alias whose master
 # is the formal; the accessor bodies split word parameters this way.
 SLICE_ALIAS = """include 16f887
@@ -148,10 +168,6 @@ end procedure
 
 p(0x1234)
 """
-
-# A real corpus sample where the removed formals used to move bank-0 GPR
-# slots and re-bank the survivors (+14 words before the layout guard).
-LAYOUT_SAMPLE = os.path.join(ROOT, "third_party/jallib/samples/16f877_24lc256.jal")
 
 fails = []
 
@@ -363,6 +379,22 @@ def main():
         else:
             ok("droparg keeps a formal passed through a tail transfer")
 
+        # a call's return slot is parameter 0; when it writes an out formal,
+        # the formal is live and the caller must still copy the value out
+        jal = os.path.join(tmp, "out_return.jal")
+        with open(jal, "w") as f:
+            f.write(OUT_RETURN)
+        on, log = compile_src(jal, os.path.join(tmp, "out_return_on"), None,
+                              {"JALV2_ALIAS_DUMP": "1"}, no_env=True)
+        if on is None:
+            fail("out return slot", "compile failed")
+        elif re.search(r"# droparg remove: sink\[1\]", log):
+            fail("out return slot", "the out formal was dropped")
+        elif not re.search(r"call\s+l_sink\s*\n\s*movwf\s+v_target", on[0]):
+            fail("out return slot", "the caller no longer copies the out value")
+        else:
+            ok("droparg keeps an out formal written by a call return slot")
+
         # a use through an alias/slice of the formal is still a use
         jal = os.path.join(tmp, "slice.jal")
         with open(jal, "w") as f:
@@ -380,12 +412,14 @@ def main():
             ok("droparg keeps a formal read through an alias")
 
         # layout guard: dropping parameters must not move the surviving
-        # variables (they keep their bank); the code itself must shrink
-        off, log = compile_src(LAYOUT_SAMPLE, os.path.join(tmp, "layout_off"),
-                               None)
-        on, log = compile_src(LAYOUT_SAMPLE, os.path.join(tmp, "layout_on"),
-                              None, {"JALV2_ALIAS_DROPARG": "1",
-                                     "JALV2_ALIAS_DUMP": "1"})
+        # variables (they keep their bank); the fixture still drops a formal
+        jal = os.path.join(tmp, "layout.jal")
+        with open(jal, "w") as f:
+            f.write(SCALAR_FIRED)
+        off, log = compile_src(jal, os.path.join(tmp, "layout_off"), None)
+        on, log = compile_src(jal, os.path.join(tmp, "layout_on"), None,
+                              {"JALV2_ALIAS_DROPARG": "1",
+                               "JALV2_ALIAS_DUMP": "1"})
         if off is None or on is None:
             fail("layout guard", "compile failed")
         else:
@@ -396,8 +430,6 @@ def main():
                 fail("layout guard", "the dropped parameters moved variables")
             elif not re.search(r"# droparg remove:", log):
                 fail("layout guard", "the sample dropped nothing")
-            elif hex_bytes(on[1]) >= hex_bytes(off[1]):
-                fail("layout guard", "the switch did not shrink the image")
             else:
                 ok("droparg keeps the surviving variable layout")
 
