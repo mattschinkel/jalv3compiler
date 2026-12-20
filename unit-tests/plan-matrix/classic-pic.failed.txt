@@ -14,6 +14,7 @@ sims/gpsim/12f1840_compiler_regression_large_array.jal
 sims/gpsim/12f1840_compiler_regression_lib_math_more.jal
 sims/gpsim/12f1840_compiler_regression_lib_misc.jal
 sims/gpsim/12f1840_compiler_regression_misc.jal
+sims/gpsim/12f1840_compiler_regression_native_array_crc.jal
 sims/gpsim/12f1840_compiler_regression_optsem.jal
 sims/gpsim/12f1840_compiler_regression_pointers.jal
 sims/gpsim/12f1840_compiler_regression_pragma.jal
@@ -36,6 +37,13 @@ sims/gpsim/12f508_gpsim_string_fixed.jal
 sims/gpsim/12f508_gpsim_types.jal
 sims/gpsim/12f508_gpsim_wide.jal
 sims/gpsim/12f509_gpsim_core.jal
+sims/gpsim/12f509_gpsim_string_direct.jal
+sims/gpsim/12f509_gpsim_string_openarray_error.jal
+sims/gpsim/12f509_gpsim_string_openarray.jal
+sims/gpsim/12f509_gpsim_string_openarray_print_inline.jal
+sims/gpsim/12f509_gpsim_string_openarray_print.jal
+sims/gpsim/12f509_gpsim_string_overflow.jal
+sims/gpsim/12f509_gpsim_string_runtime_index.jal
 sims/gpsim/16f887_gpsim_array_pointer_formal.jal
 sims/gpsim/16f887_gpsim_byref_at_overlay.jal
 sims/gpsim/16f887_gpsim_byref_at_subscript.jal
@@ -52,6 +60,7 @@ sims/gpsim/16f887_gpsim_byref_tag_scalar.jal
 sims/gpsim/16f887_gpsim_byref_wordarray_read.jal
 sims/gpsim/16f887_gpsim_indirect_clear.jal
 sims/gpsim/16f887_gpsim_isr_chunk_walk.jal
+sims/gpsim/16f887_gpsim_native_large_crc.jal
 sims/gpsim/16f887_gpsim_openarray_big_rw.jal
 sims/gpsim/16f887_gpsim_pin_alias.jal
 sims/gpsim/16f887_gpsim_pointer_formal_store.jal
@@ -98,6 +107,7 @@ sims/gpsim/18f26k22_compiler_regression_task.jal
 sims/gpsim/18f26k22_compiler_regression_types.jal
 sims/gpsim/18f26k22_gpsim_float_chain.jal
 sims/gpsim/18f26k22_gpsim_native_array_span.jal
+sims/gpsim/18f26k22_gpsim_native_large_crc.jal
 sims/gpsim/18f4620_compiler_regression_arrays.jal
 sims/gpsim/18f4620_compiler_regression_bit2d.jal
 sims/gpsim/18f4620_compiler_regression_boundary.jal
@@ -171,6 +181,7 @@ sims/gpsim/18f4620_gpsim_front_ir_subscript.jal
 sims/gpsim/18f4620_gpsim_front_ir_whole_assign.jal
 sims/gpsim/18f4620_gpsim_github36_runtime_index.jal
 sims/gpsim/18f4620_gpsim_movlb_layout_trials.jal
+sims/gpsim/18f4620_gpsim_native_large_crc.jal
 sims/gpsim/18f4620_gpsim_numchain_diag.jal
 sims/gpsim/18f4620_gpsim_openarray_24_formals.jal
 sims/gpsim/18f4620_gpsim_openarray_31_formals.jal
@@ -197,6 +208,7 @@ sims/gpsim/18f4620_gpsim_string_at_overlay.jal
 sims/gpsim/18f4620_gpsim_string_banked_smallheap.jal
 sims/gpsim/18f4620_gpsim_string_chain_stale_slot.jal
 sims/gpsim/18f4620_gpsim_string_clone_alias.jal
+sims/gpsim/18f4620_gpsim_string_clone_inline.jal
 sims/gpsim/18f4620_gpsim_string_clone.jal
 sims/gpsim/18f4620_gpsim_string_clone_putparams.jal
 sims/gpsim/18f4620_gpsim_string_concat_dynamic.jal
@@ -264,6 +276,7 @@ sims/picsim/16f18857_picsim_native_array_bank.jal
 sims/picsim/16f18857_picsim_native_array_high.jal
 sims/picsim/16f18857_picsim_native_array_holed.jal
 sims/picsim/16f18857_picsim_native_bit_array_matrix.jal
+sims/picsim/16f18857_picsim_native_large_crc.jal
 sims/picsim/16f18857_picsim_nested_const_index_github40.jal
 sims/picsim/16f18857_picsim_openarray_chunked.jal
 sims/picsim/16f18857_picsim_openarray_pointer_actual.jal
