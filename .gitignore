@@ -95,6 +95,9 @@ bin/old_versions/**/jalv3*
 # partial output from an interrupted compile (.hex above does not match .part)
 *.hex.part
 
+# backup copies of generated hex files (.hex above does not match .hex.bak)
+*.hex.bak
+
 # TODOS.md is a local scratch backlog, never tracked -- at the root or inside a
 # re-included directory.  No slash: matches at any depth, like AGENTS.md above.
 TODOS.md
