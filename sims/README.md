@@ -11,6 +11,9 @@ gpsim (PIC10-PIC18), QEMU pic32 (MIPS32) and QEMU esp32 (Xtensa).
   `test_task_codegen_golden.sh`)
 - `run_regression_suite.py` / `run_pic32_regression.py` /
   `run_esp32_regression.py` — suite drivers (start here, `--help`)
+- Per-test outcomes are accumulated in `unit-tests/reports/test_stats.json`;
+  `python3 unit-tests/test_stats.py` reports failure rates (see
+  `unit-tests/README.md`)
 - `jal_*_validate.sh` + `*_engine.py` — per-simulator validate harnesses
 - `pic32_qemu.py` / `esp32_qemu.py` / `gpsim_*.py` — simulator helpers
 

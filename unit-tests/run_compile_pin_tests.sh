@@ -36,7 +36,8 @@ if [[ "$CC" != /* ]]; then
 fi
 PIN_TIMEOUT="${JALV2_PIN_TIMEOUT:-600}"
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jalv2_pins-XXXXXX")"
-trap 'rm -rf "$LOG_DIR"' EXIT
+PIN_STATS_FILE="$(mktemp "${TMPDIR:-/tmp}/jalv2_pin_stats-XXXXXX")"
+trap 'rm -rf "$LOG_DIR" "$PIN_STATS_FILE"' EXIT
 
 fails=()
 checked=0
@@ -52,14 +53,20 @@ skip_runtime() { # name
   skipped=$((skipped + 1))
 }
 
+record_pin_result() { # name result
+  printf '%s\t%s\n' "$1" "$2" >> "$PIN_STATS_FILE"
+}
+
 report() { # name log rc
   local name="$1" log="$2" rc="$3"
   if [[ "$rc" -eq 0 ]]; then
     echo "ok   $name"
+    record_pin_result "$name" pass
   else
     echo "FAIL $name (rc=$rc)"
     tail -60 "$log" | sed 's/^/     /'
     fails+=("$name")
+    record_pin_result "$name" fail
     # In CI the step log needs a token to read; an annotation is visible
     # through the public API, so name the group and the first failure line.
     if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
@@ -79,6 +86,7 @@ run_sh() {
   if [[ ! -f "$ROOT/$script" ]]; then
     echo "FAIL $name: missing $script"
     fails+=("$name")
+    record_pin_result "$name" fail
     return
   fi
   log="$LOG_DIR/$name.log"
@@ -94,6 +102,7 @@ run_py() {
   if [[ ! -f "$ROOT/$script" ]]; then
     echo "FAIL $name: missing $script"
     fails+=("$name")
+    record_pin_result "$name" fail
     return
   fi
   log="$LOG_DIR/$name.log"
@@ -426,7 +435,16 @@ run_py harness_contract            unit-tests/test_harness_contract.py
 # site loses its indirect branch, re-bound pointer refused, plain image
 # untouched, =0 behaves like unset.
 run_py alias_devirt                unit-tests/test_alias_devirt.py "$CC"
+# The persistent test-stats tool's own contract (temp stats file; the real
+# unit-tests/reports/test_stats.json is never touched by this self-test).
+run_py test_stats                  unit-tests/test_test_stats.py
 # (test_pic32mx_clock_words.py is its own L1 gate in unit-tests/run_gates.sh.)
+
+if [[ -s "$PIN_STATS_FILE" ]]; then
+  python3 "$ROOT/unit-tests/test_stats.py" \
+    --record-tsv "$PIN_STATS_FILE" --kind compile-pin --suite compile-pin \
+    --prefix compile-pin/ >/dev/null 2>&1 || true
+fi
 
 echo ""
 if [[ "${#fails[@]}" -gt 0 ]]; then

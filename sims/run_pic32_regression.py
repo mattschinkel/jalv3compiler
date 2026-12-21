@@ -131,6 +131,8 @@ def main() -> int:
         files = list_suite_files(suite)
         print(f"PIC32 suite {suite.id}: {len(files)} file(s), jobs={args.jobs}")
         failed: list[Path] = []
+        suite_results: list[tuple[Path, int]] = []
+        seen: set[Path] = set()
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
             futs = {
                 ex.submit(run_one, jal, args.compiler, args.quiet): jal
@@ -138,6 +140,8 @@ def main() -> int:
             }
             for fut in as_completed(futs):
                 jal, rc, out = fut.result()
+                suite_results.append((jal, rc))
+                seen.add(jal)
                 status = "PASS" if rc == 0 else "FAIL"
                 print(f"  [{status}] {jal.relative_to(ROOT)}")
                 if rc != 0 or not args.quiet:
@@ -148,6 +152,35 @@ def main() -> int:
                     failed.append(jal)
                     if args.fail_fast:
                         break
+            if args.fail_fast:
+                # Fail-fast left some futures unread, but they were submitted
+                # and completed; include their real results in the history.
+                for fut, jal in futs.items():
+                    if jal in seen:
+                        continue
+                    try:
+                        jal2, rc, _ = fut.result()
+                    except Exception:
+                        jal2, rc = jal, 1
+                    suite_results.append((jal2, rc))
+                    seen.add(jal2)
+
+        try:
+            unit_tests = str(ROOT / "unit-tests")
+            if unit_tests not in sys.path:
+                sys.path.insert(0, unit_tests)
+            from test_stats import record_results
+
+            record_results(
+                [(str(jal), rc == 0) for jal, rc in suite_results],
+                kind="pic32",
+                suite=suite.id,
+            )
+        except Exception as e:
+            print(
+                f"run_pic32_regression: warning: could not record test stats: {e}",
+                file=sys.stderr,
+            )
 
         n_ok = len(files) - len(failed)
         total_ok += n_ok

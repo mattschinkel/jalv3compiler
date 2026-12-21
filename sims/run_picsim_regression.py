@@ -25,10 +25,24 @@ def main() -> int:
     if not tests:
         raise SystemExit("no tests found")
     failed = 0
+    results = []
     for t in tests:
         r = subprocess.run([sys.executable, str(ROOT / "sims" / "picsim_validate_engine.py"),
                             t, "--picsim", args.picsim, "--compiler", args.compiler])
         failed += r.returncode != 0
+        results.append((t, r.returncode == 0))
+    try:
+        unit_tests = str(ROOT / "unit-tests")
+        if unit_tests not in sys.path:
+            sys.path.insert(0, unit_tests)
+        from test_stats import record_results
+
+        record_results(results, kind="picsim", suite="16f18857")
+    except Exception as e:
+        print(
+            f"run_picsim_regression: warning: could not record test stats: {e}",
+            file=sys.stderr,
+        )
     print(f"{len(tests) - failed}/{len(tests)} passed")
     return 1 if failed else 0
 

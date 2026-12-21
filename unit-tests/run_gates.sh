@@ -346,6 +346,12 @@ print_summary() {
   fi
 }
 
+record_gate_result() {  # name result
+  python3 "$ROOT/unit-tests/test_stats.py" \
+    --record "gate/$1" --kind gate --suite gates --result "$2" \
+    >/dev/null 2>&1 || true
+}
+
 gate() {  # gate <name> <command...>
   local name="$1"; shift
   local t0=$SECONDS
@@ -362,11 +368,13 @@ gate() {  # gate <name> <command...>
   if wait "$GATE_CHILD"; then
     secs=$((SECONDS - t0))
     SUMMARY+=("PASS  $name (${secs}s)")
+    record_gate_result "$name" pass
   else
     secs=$((SECONDS - t0))
     SUMMARY+=("FAIL  $name (${secs}s)")
     FAILED=1
     echo "gate FAILED: $name after ${secs}s — stopping (fix this before the next level)" >&2
+    record_gate_result "$name" fail
     print_summary
     exit 1
   fi

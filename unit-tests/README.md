@@ -20,6 +20,14 @@ L1 runtime suites + compile-pin tests, L2 unit/compare + HEX manifest,
 L3 second QEMU suite + ASan corpus). `run_compile_pin_tests.sh` runs the
 `test_*` pin scripts in this folder.
 
+Regression-test stats: each gpsim/picsim/PIC32/ESP32 test, each compile-pin
+group, and each `run_gates.sh` gate records its pass/fail outcome in the
+local, gitignored `unit-tests/reports/test_stats.json`. Use
+`python3 unit-tests/test_stats.py` to report failing tests sorted by failure
+percentage (`--all` includes clean tests; `--kind`/`--suite` filter;
+`--json` is for later tooling). History starts with the first instrumented
+run; the report is advisory and never a gate input.
+
 Access-model flags (compiler): `-dump-plan <file>` writes the access-plan
 rows, and `-explain-access <file>:<line>` prints the access decisions made
 for one source line (kind, fact vector, operation, recipe and target, in

@@ -327,6 +327,33 @@ def _run_validate(
     return p.returncode, hdr + log
 
 
+def _record_gpsim_stats(
+    root: Path,
+    suite_id: str,
+    items: list[tuple[Path, int]],
+    args: argparse.Namespace,
+) -> None:
+    """Accumulate per-test pass/fail stats; baseline runs are not mixed in."""
+    if getattr(args, "baseline", False):
+        return
+    try:
+        unit_tests = str(root / "unit-tests")
+        if unit_tests not in sys.path:
+            sys.path.insert(0, unit_tests)
+        from test_stats import record_results
+
+        record_results(
+            [(str(jal), rc == 0) for jal, rc in items],
+            kind="gpsim",
+            suite=suite_id,
+        )
+    except Exception as e:
+        print(
+            f"run_regression_suite: warning: could not record test stats: {e}",
+            file=sys.stderr,
+        )
+
+
 def _copy_keep_logs(
     keep_dir: Path,
     workdir: Path,
@@ -372,8 +399,10 @@ def _run_validate_phase(
         )
         print()
         passed = 0
+        run_results: list[tuple[Path, int]] = []
         for jal in jals:
             rc, log = _run_validate(root, jal, validate_args, args.quiet)
+            run_results.append((jal, rc))
             if args.quiet:
                 if rc == 0:
                     print(f"OK   {prefix}{jal.name}")
@@ -390,7 +419,9 @@ def _run_validate_phase(
                     f"run_regression_suite: fail-fast stopping after {prefix}{jal.name}",
                     file=sys.stderr,
                 )
+                _record_gpsim_stats(root, suite_id, run_results, args)
                 return 1, passed, failed, tested
+        _record_gpsim_stats(root, suite_id, run_results, args)
         print()
         print(f"run_regression_suite: suite {suite_id!r} all OK ({len(jals)} files)")
         return 0, len(jals), 0, len(jals)
@@ -420,6 +451,13 @@ def _run_validate_phase(
     for k, ((rc, log), jal) in enumerate(zip(results, jals), start=1):
         (workdir / f"job-{k}.log").write_text(log, encoding="utf-8")
         (workdir / f"job-{k}.rc").write_text("0" if rc == 0 else "1", encoding="utf-8")
+
+    _record_gpsim_stats(
+        root,
+        suite_id,
+        [(jal, rc) for jal, (rc, _) in zip(jals, results)],
+        args,
+    )
 
     failed = any(rc != 0 for rc, _ in results)
     npass = sum(1 for rc, _ in results if rc == 0)
