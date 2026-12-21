@@ -20,6 +20,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import _lowprio
@@ -57,7 +58,7 @@ def list_suite_files(suite: Suite) -> list[Path]:
     return sorted(ROOT.glob(suite.glob))
 
 
-def run_one(jal: Path, compiler: Path, quiet: bool) -> tuple[Path, int, str]:
+def run_one(jal: Path, compiler: Path, quiet: bool) -> tuple[Path, int, str, float]:
     cmd = [
         str(VALIDATE),
         "--compiler",
@@ -69,6 +70,7 @@ def run_one(jal: Path, compiler: Path, quiet: bool) -> tuple[Path, int, str]:
     env = os.environ.copy()
     env.setdefault("JALV2_NO_REPORT_ARCHIVE", "1")
     env.setdefault("JALV2_NO_CHANGELOG_ENTRY", "1")
+    t0 = time.monotonic()
     p = subprocess.run(
         cmd,
         cwd=str(ROOT),
@@ -76,8 +78,9 @@ def run_one(jal: Path, compiler: Path, quiet: bool) -> tuple[Path, int, str]:
         capture_output=True,
         text=True,
     )
+    duration = time.monotonic() - t0
     out = (p.stdout or "") + (p.stderr or "")
-    return jal, p.returncode, out
+    return jal, p.returncode, out, duration
 
 
 def main() -> int:
@@ -131,7 +134,7 @@ def main() -> int:
         files = list_suite_files(suite)
         print(f"PIC32 suite {suite.id}: {len(files)} file(s), jobs={args.jobs}")
         failed: list[Path] = []
-        suite_results: list[tuple[Path, int]] = []
+        suite_results: list[tuple[Path, int, float]] = []
         seen: set[Path] = set()
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
             futs = {
@@ -139,8 +142,8 @@ def main() -> int:
                 for jal in files
             }
             for fut in as_completed(futs):
-                jal, rc, out = fut.result()
-                suite_results.append((jal, rc))
+                jal, rc, out, duration = fut.result()
+                suite_results.append((jal, rc, duration))
                 seen.add(jal)
                 status = "PASS" if rc == 0 else "FAIL"
                 print(f"  [{status}] {jal.relative_to(ROOT)}")
@@ -159,11 +162,13 @@ def main() -> int:
                     if jal in seen:
                         continue
                     try:
-                        jal2, rc, _ = fut.result()
+                        jal2, rc, _, duration = fut.result()
                     except Exception:
-                        jal2, rc = jal, 1
-                    suite_results.append((jal2, rc))
+                        jal2, rc, duration = jal, 1, 0.0
+                    suite_results.append((jal2, rc, duration))
                     seen.add(jal2)
+                    if rc != 0:
+                        failed.append(jal2)
 
         try:
             unit_tests = str(ROOT / "unit-tests")
@@ -172,7 +177,7 @@ def main() -> int:
             from test_stats import record_results
 
             record_results(
-                [(str(jal), rc == 0) for jal, rc in suite_results],
+                [(str(jal), rc == 0, duration) for jal, rc, duration in suite_results],
                 kind="pic32",
                 suite=suite.id,
             )
@@ -182,7 +187,7 @@ def main() -> int:
                 file=sys.stderr,
             )
 
-        n_ok = len(files) - len(failed)
+        n_ok = sum(1 for _, rc, _ in suite_results if rc == 0)
         total_ok += n_ok
         total += len(files)
         any_failed = any_failed or bool(failed)

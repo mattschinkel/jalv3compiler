@@ -7,8 +7,9 @@
 #   L0  build + syntax smoke + the fix's own witnesses          (~1 min)
 #   L1  + task invariants/golden + RUNTIME suites targeted by
 #       what changed (gpsim first whenever codegen can move)
-#       + the compile-only pin scripts                            (~3–9 min)
-#   L2  + unit --current + compare + HEX-manifest A/B           (~8–12 min)
+#       + the compile-pin fast tier                               (~2–6 min)
+#   L2  + the deferred compile-pin tier (runtime/QEMU/fuzz/plan)
+#       + unit --current + compare + HEX-manifest A/B            (~8–14 min)
 #   L3  + second QEMU suite + ASan corpus + sample-kit sweep;
 #       (a green unpinned L2 run escalates here automatically)
 #       unit/compare ARCHIVE reports + CHANGELOG here (landing) (~15–25 min)
@@ -30,6 +31,12 @@
 #                                # pinned subset (review the diff first)
 #   unit-tests/run_gates.sh --skip-gpsim      # 32-bit-only changes
 #   unit-tests/run_gates.sh --quick           # legacy alias for --level 1
+#   unit-tests/run_gates.sh --fast            # L1 iteration: auto suites,
+#                                             # fast pins, no demo/picsim
+#   unit-tests/run_gates.sh --fail-fast       # stop a runner on its first
+#                                             # failed test/group
+#   unit-tests/run_gates.sh --no-fail-fast    # collect all results (default)
+#   unit-tests/run_gates.sh --no-pins         # skip both pin tiers
 #   unit-tests/run_gates.sh --stop            # terminate the ACTIVE gate run
 #                                         #   (whole process tree + any
 #                                         #   inherited-lock-fd holders;
@@ -182,6 +189,8 @@ COMPILER="$ROOT/bin/beta/jalv3-x86-64"
 WITNESSES=()
 LEGACY_QUICK=0
 FAST=0
+FAIL_FAST=0
+NO_FAIL_FAST=0
 NO_PINS=0
 NO_CACHE=0
 
@@ -199,6 +208,8 @@ while [[ $# -gt 0 ]]; do
     --update-plan-baseline) UPDATE_PLAN_BASELINE=1; shift ;;
     --quick)           LEGACY_QUICK=1; shift ;;
     --fast)            FAST=1; shift ;;
+    --fail-fast)       FAIL_FAST=1; shift ;;
+    --no-fail-fast)    NO_FAIL_FAST=1; shift ;;
     --no-pins)         NO_PINS=1; shift ;;
     --no-cache)        NO_CACHE=1; shift ;;
     -h|--help)         awk '/^set /{exit} NR>=2{print}' "$0"; exit 0 ;;
@@ -215,15 +226,24 @@ if [[ "$LEGACY_QUICK" == "1" && "$LEVEL_EXPLICIT" != "1" ]]; then
   LEVEL=1
 fi
 # --fast: the ITERATION loop.  Level 1 with the change-class suite selection
-# (`--auto`) and without the demo sweep or the (slow) picsim suite; the
-# landing run (L3) is unchanged.  `--no-pins` drops the compile-pin suite too,
-# for the tightest loop while a fix is being developed -- never for a landing.
+# (`--auto`), the compile-pin fast tier and no demo sweep / (slow) picsim
+# suite.  `--no-pins` drops the fast pin tier too.  Fail-fast remains an
+# explicit option: gpsim's fail-fast path is sequential, which is slower on a
+# green run than the normal parallel path.  The landing run (L3) is unchanged
+# and includes both pin tiers via L1/L2.  Never use --fast for a landing.
 if (( FAST )); then
   AUTO=1
   if [[ "$LEVEL_EXPLICIT" != "1" ]]; then
     LEVEL=1
     LEVEL_EXPLICIT=1
   fi
+fi
+if (( NO_FAIL_FAST )); then
+  FAIL_FAST=0
+fi
+FAIL_FAST_ARGS=()
+if (( FAIL_FAST )); then
+  FAIL_FAST_ARGS=(--fail-fast)
 fi
 
 case "$LEVEL" in
@@ -247,13 +267,26 @@ fi
 # default as the unit/gpsim/QEMU suite runners; CLI flags always win)
 # (e.g. share the host: JALV2_TEST_JOBS=8 unit-tests/run_gates.sh ...)
 JOBS="${JALV2_TEST_JOBS:-16}"
+# compile-pin group workers; independent scripts, each with its own log.
+PIN_JOBS="${JALV2_PIN_JOBS:-8}"
 # The ESP32 QEMU gates are WALL-CLOCK budgeted: each guest free-runs for a
 # fixed number of seconds and is then dumped.  At the compile parallelism
 # they starve each other under host load -- 16 concurrent QEMU guests on a
 # loaded box miss their checkpoints and dump zeroed RAM (measured: 14-17/59
-# at jobs=16 vs 59/59 at jobs=2, with BYTE-IDENTICAL images).  They get
-# their own small default; JALV2_ESP32_JOBS overrides.
-ESP32_JOBS="${JALV2_ESP32_JOBS:-2}"
+# at jobs=16 vs 59/59 at jobs=2, with BYTE-IDENTICAL images).  Explicit
+# non-landing runs (--fast, explicit --level 1/2) use 4 on this 32-core box;
+# the default auto-escalating path and L3 landing keep 2.  JALV2_ESP32_JOBS
+# overrides both.
+ESP32_JOBS_OVERRIDE="${JALV2_ESP32_JOBS:-}"
+esp32_jobs() {
+  if [[ -n "$ESP32_JOBS_OVERRIDE" ]]; then
+    printf '%s\n' "$ESP32_JOBS_OVERRIDE"
+  elif (( LEVEL >= 3 || !LEVEL_EXPLICIT )); then
+    printf '2\n'
+  else
+    printf '4\n'
+  fi
+}
 
 if [[ ! -x "$COMPILER" ]]; then
   echo "error: compiler not found: $COMPILER" >&2
@@ -346,10 +379,10 @@ print_summary() {
   fi
 }
 
-record_gate_result() {  # name result
+record_gate_result() {  # name result secs
   python3 "$ROOT/unit-tests/test_stats.py" \
     --record "gate/$1" --kind gate --suite gates --result "$2" \
-    >/dev/null 2>&1 || true
+    --duration "$3" >/dev/null 2>&1 || true
 }
 
 gate() {  # gate <name> <command...>
@@ -368,13 +401,13 @@ gate() {  # gate <name> <command...>
   if wait "$GATE_CHILD"; then
     secs=$((SECONDS - t0))
     SUMMARY+=("PASS  $name (${secs}s)")
-    record_gate_result "$name" pass
+    record_gate_result "$name" pass "$secs"
   else
     secs=$((SECONDS - t0))
     SUMMARY+=("FAIL  $name (${secs}s)")
     FAILED=1
     echo "gate FAILED: $name after ${secs}s — stopping (fix this before the next level)" >&2
-    record_gate_result "$name" fail
+    record_gate_result "$name" fail "$secs"
     print_summary
     exit 1
   fi
@@ -412,6 +445,7 @@ if (( DRY )); then
   echo ""
   echo "dry run — would execute:"
   echo "  sim cache: $( (( SIM_CACHE_ON )) && echo on || echo off )"
+  echo "  compile-pin workers: $PIN_JOBS; fail-fast: $( (( FAIL_FAST )) && echo on || echo off )"
   echo "  L0 build (incremental make)"
   echo "  L0 syntax smoke"
   for w in "${WITNESSES[@]}"; do echo "  L0 witness: $w"; done
@@ -420,13 +454,27 @@ if (( DRY )); then
     echo "  L1 task codegen golden canary"
     (( SEL_GPSIM )) && echo "  L1 gpsim (classic runtime)"
     (( SEL_PIC32 )) && echo "  L1 pic32 qemu"
+    if (( NO_PINS )); then
+      echo "  L1 compile-pin regressions (skipped: --no-pins)"
+    else
+      echo "  L1 compile-pin regressions (fast tier; $PIN_JOBS jobs)"
+    fi
     (( SEL_ESP32 )) && echo "  L1 esp32 qemu"
-    echo "  L1 compile-pin regressions (unit-tests/run_compile_pin_tests.sh)"
-    echo "  L1 demo sample kit (compile)"
-    echo "  L1 picsim 16F18857 suite (when PICSIM_DIR is set)"
+    if (( FAST )); then
+      echo "  L1 demo sample kit (skipped: --fast)"
+      echo "  L1 picsim 16F18857 suite (skipped: --fast)"
+    else
+      echo "  L1 demo sample kit (compile)"
+      echo "  L1 picsim 16F18857 suite (when PICSIM_DIR is set)"
+    fi
     (( SEL_GPSIM || SEL_PIC32 || SEL_ESP32 )) || echo "  L1 (no runtime suites for this change class)"
   fi
   if (( LEVEL >= 2 )); then
+    if (( NO_PINS )); then
+      echo "  L2 compile-pin regressions (skipped: --no-pins)"
+    else
+      echo "  L2 compile-pin regressions (slow/full tier; $PIN_JOBS jobs)"
+    fi
     if (( LEVEL < 3 )); then
       echo "  L2 unit --current (no archive)"
       echo "  L2 compare vs baseline (no archive)"
@@ -485,36 +533,39 @@ if (( LEVEL >= 1 )); then
   RAN_PIC32=0; RAN_ESP32=0
   if (( SEL_GPSIM )); then
     gate "L1 gpsim (classic runtime)" \
-      "${SIM_CACHE_ENV[@]}" python3 sims/run_regression_suite.py --jobs "$JOBS" --quiet
+      "${SIM_CACHE_ENV[@]}" python3 sims/run_regression_suite.py --jobs "$JOBS" --quiet \
+        "${FAIL_FAST_ARGS[@]}"
   fi
   if (( SEL_PIC32 )); then
     gate "L1 pic32 qemu" \
-      "${SIM_CACHE_ENV[@]}" python3 sims/run_pic32_regression.py --run --compiler "$COMPILER"
+      "${SIM_CACHE_ENV[@]}" python3 sims/run_pic32_regression.py --run --compiler "$COMPILER" \
+        "${FAIL_FAST_ARGS[@]}"
     gate "L1 pic32mx clock/fuse words" \
       python3 sims/test_pic32mx_clock_words.py --compiler "$COMPILER"
     gate "L1 pic32mz config-pragma words" \
       python3 sims/test_pic32mz_config_pragma_words.py --compiler "$COMPILER"
     RAN_PIC32=1
   fi
+  # Compile-pin fast tier (negative diagnostics + implementation-defined
+  # codegen shapes).  It runs after gpsim and the PIC32 runtime suite, but
+  # before the slow ESP32 QEMU suite: gpsim-first discipline is preserved and
+  # a compiler-shape failure is reported without paying for every QEMU run.
+  # The deferred QEMU/fuzz/plan/access pins run in the L2 slow tier.
+  if (( NO_PINS )); then
+    skip "L1 compile-pin regressions (--no-pins)"
+  else
+    gate "L1 compile-pin regressions (fast tier)" \
+      env -u JAL_SIM_CACHE "$ROOT/unit-tests/run_compile_pin_tests.sh" \
+        --fast-pins --jobs "$PIN_JOBS" "${FAIL_FAST_ARGS[@]}" "$COMPILER"
+  fi
   if (( SEL_ESP32 )); then
     gate "L1 esp32 qemu" \
-      "${SIM_CACHE_ENV[@]}" python3 sims/run_esp32_regression.py --jobs "$ESP32_JOBS" --run \
-        --compiler "$COMPILER"
+      "${SIM_CACHE_ENV[@]}" python3 sims/run_esp32_regression.py --jobs "$(esp32_jobs)" --run \
+        --compiler "$COMPILER" "${FAIL_FAST_ARGS[@]}"
     RAN_ESP32=1
   fi
   if (( !SEL_GPSIM && !SEL_PIC32 && !SEL_ESP32 )); then
     skip "L1 runtime suites (none for this change class)"
-  fi
-  # Compile-only pins (negative diagnostics + implementation-defined codegen
-  # shapes).  They run AFTER the runtime suites: gpsim-first discipline, and
-  # a compile-clean run proves nothing about behavior.  This gate is what
-  # actually executes the scripts documented as "pins" in docs/fixes/ (nothing
-  # did before 2026-10-22 -- see docs/fixes/2026/fix_test_suite_gap_audit.md).
-  if (( NO_PINS )); then
-    skip "L1 compile-pin regressions (--no-pins)"
-  else
-    gate "L1 compile-pin regressions" \
-      env -u JAL_SIM_CACHE "$ROOT/unit-tests/run_compile_pin_tests.sh" "$COMPILER"
   fi
   # The demo kit is compile-only everywhere (no runtime gate touches it), so
   # the compile check is its whole safety net.  It used to run only at L3,
@@ -547,7 +598,8 @@ if (( LEVEL >= 1 )); then
     skip "L1 picsim 16F18857 suite (--fast)"
   elif [[ -n "${PICSIM_DIR:-}" ]] && { [[ -e "$PICSIM_DIR/src/libpicsim.a" ]] || [[ -e "$PICSIM_DIR/src/libpicsim.so" ]]; }; then
     gate "L1 picsim 16F18857 suite" \
-      "${SIM_CACHE_ENV[@]}" python3 sims/run_picsim_regression.py --picsim "$PICSIM_DIR" --compiler "$COMPILER"
+      "${SIM_CACHE_ENV[@]}" python3 sims/run_picsim_regression.py --picsim "$PICSIM_DIR" --compiler "$COMPILER" \
+        "${FAIL_FAST_ARGS[@]}"
   else
     skip "L1 picsim 16F18857 suite (set PICSIM_DIR to a built picsim tree)"
   fi
@@ -555,6 +607,17 @@ fi
 
 # ---------------------------------------------------------------- L2
 if (( LEVEL >= 2 )); then
+  # Deferred pin groups: runtime gpsim/QEMU, fuzz, plan-gate and access-recipe.
+  # The L1 fast tier plus this tier is the full pin set.  Running this before
+  # the corpus/compare gates gives the slow-pin signal while it can still
+  # short-circuit the rest of L2.
+  if (( NO_PINS )); then
+    skip "L2 compile-pin regressions (--no-pins)"
+  else
+    gate "L2 compile-pin regressions (slow/full tier)" \
+      env -u JAL_SIM_CACHE "$ROOT/unit-tests/run_compile_pin_tests.sh" \
+        --slow-pins --jobs "$PIN_JOBS" "${FAIL_FAST_ARGS[@]}" "$COMPILER"
+  fi
   gate "L2 negative tests" \
     python3 unit-tests/run_negative_tests.py --compiler "$COMPILER" --jobs "$JOBS"
   gate "L2 unit --current" \
@@ -591,11 +654,12 @@ if (( LEVEL >= 3 )); then
   if (( SEL_PIC32 && !RAN_ESP32 )) || (( SEL_ESP32 && !RAN_PIC32 )); then
     if (( SEL_PIC32 && !RAN_ESP32 )); then
       gate "L3 esp32 qemu (second suite)" \
-        python3 sims/run_esp32_regression.py --jobs "$ESP32_JOBS" --run \
-          --compiler "$COMPILER"
+        python3 sims/run_esp32_regression.py --jobs "$(esp32_jobs)" --run \
+          --compiler "$COMPILER" "${FAIL_FAST_ARGS[@]}"
     else
       gate "L3 pic32 qemu (second suite)" \
-        python3 sims/run_pic32_regression.py --run --compiler "$COMPILER"
+        python3 sims/run_pic32_regression.py --run --compiler "$COMPILER" \
+          "${FAIL_FAST_ARGS[@]}"
     fi
   else
     skip "L3 second qemu suite (L1 already ran both)"

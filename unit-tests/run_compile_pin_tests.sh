@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Author: Matthew Schinkel, Copyright (c) 2026, all rights reserved.
-# Aggregate gate for the compile-only regression pins under scripts/.
+# Aggregate gate for the compile-pin regression scripts under unit-tests/.
 #
 # These scripts existed as documented "pins" in fix docs and the project notes
 # (each one guards a specific diagnostic or codegen shape) but NOTHING
@@ -9,12 +9,24 @@
 # is never executed silently rots -- two of them had already broken
 # (stale sample/include paths) before this runner was added.
 #
-# Usage: unit-tests/run_compile_pin_tests.sh [--compile-only] [compiler]
-# Exit:  0 = every pin passed, 1 = at least one pin failed/missing.
+# Usage: unit-tests/run_compile_pin_tests.sh [--compile-only]
+#        [--fast-pins|--slow-pins] [--jobs N] [--fail-fast] [compiler]
+# Exit:  0 = every selected pin passed, 1 = at least one pin failed/missing.
+#
+# Tiers: the default is the complete set.  --fast-pins runs the deterministic
+# compile/shape/parser groups; --slow-pins runs the deferred groups (runtime
+# gpsim/QEMU, fuzz, plan-gate, access-recipe).  L1 runs --fast-pins and L2
+# runs --slow-pins; the union is the full pin set.  The L3 sanitizer build and
+# corpus are separate gates in run_gates.sh, not pin groups.
 #
 # --compile-only skips the four groups that execute gpsim / QEMU.  The CI
 # runner has no simulators (they stay local by design), so its pin step uses
-# this mode; a developer box runs the whole set.
+# this mode; a developer box runs the selected tier.
+#
+# --jobs N runs independent groups concurrently (default JALV2_PIN_JOBS=8).
+# Each group has its own log and timeout; results print as they finish with
+# their elapsed time.  --fail-fast stops launching new groups after the first
+# failure (already-running groups are allowed to finish and report).
 #
 # The compiler defaults to bin/beta/jalv3-x86-64; the gate runner passes its
 # pinned compiler snapshot so a mid-run rebuild cannot mix binaries.  A
@@ -25,48 +37,108 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CC="$ROOT/bin/beta/jalv3-x86-64"
 compile_only=0
-for arg in "$@"; do
-  case "$arg" in
-    --compile-only) compile_only=1 ;;
-    *)              CC="$arg" ;;
+pin_tier=all
+PIN_JOBS="${JALV2_PIN_JOBS:-8}"
+PIN_FAIL_FAST=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --compile-only) compile_only=1; shift ;;
+    --fast-pins)    pin_tier=fast; shift ;;
+    --slow-pins)    pin_tier=slow; shift ;;
+    --jobs)
+      [[ $# -ge 2 ]] || { echo "error: --jobs needs a count" >&2; exit 2; }
+      PIN_JOBS="$2"; shift 2 ;;
+    --jobs=*)       PIN_JOBS="${1#*=}"; shift ;;
+    --fail-fast)    PIN_FAIL_FAST=1; shift ;;
+    --)             shift; break ;;
+    -*)             echo "unknown option: $1" >&2; exit 2 ;;
+    *)              CC="$1"; shift ;;
   esac
 done
 if [[ "$CC" != /* ]]; then
   CC="$(cd "$(dirname "$CC")" && pwd)/$(basename "$CC")" || exit 2
 fi
+if ! [[ "$PIN_JOBS" =~ ^[0-9]+$ ]] || (( PIN_JOBS < 1 )); then
+  echo "error: --jobs must be a positive integer: $PIN_JOBS" >&2
+  exit 2
+fi
 PIN_TIMEOUT="${JALV2_PIN_TIMEOUT:-600}"
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/jalv2_pins-XXXXXX")"
+JOB_DIR="$LOG_DIR/jobs"
+STATUS_DIR="$LOG_DIR/status"
 PIN_STATS_FILE="$(mktemp "${TMPDIR:-/tmp}/jalv2_pin_stats-XXXXXX")"
+mkdir -p "$JOB_DIR" "$STATUS_DIR"
 trap 'rm -rf "$LOG_DIR" "$PIN_STATS_FILE"' EXIT
 
 fails=()
 checked=0
+reported=0
 skipped=0
+tier_skipped=0
+STOP_LAUNCH=0
 
 if [[ ! -x "$CC" ]]; then
   echo "error: compiler not executable: $CC" >&2
   exit 2
 fi
 
+# The build-deps group runs make, which can replace the repo compiler while
+# parallel pin groups are still executing.  Pin every group to a private copy
+# so that rebuild cannot change the binary mid-run (the gate runner already
+# does this for the tiers around us; this also makes standalone runs safe).
+PIN_SNAP_CC="$LOG_DIR/jalv3-x86-64"
+if ! cp -p "$CC" "$PIN_SNAP_CC"; then
+  echo "error: could not snapshot compiler: $CC" >&2
+  exit 2
+fi
+CC="$PIN_SNAP_CC"
+
+shopt -s nullglob
+
+# Groups that require simulators, fuzz campaigns, the plan baselines or the
+# access-recipe surface belong to the deferred tier.  Everything else is
+# deterministic compile/shape work and is safe in the L1 fast tier.
+is_slow_pin_group() {
+  case "$1" in
+    front_ir_parity|front_ir_pic32|front_ir_esp32|isr_source_wiring) return 0 ;;
+    malformed_input_fuzz|malformed_input_fuzz_multi) return 0 ;;
+    access_plan_gate|access_plan_gate_pic32|access_plan_gate_esp32) return 0 ;;
+    access_recipes|access_recipe) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+should_run_group() {
+  case "$pin_tier" in
+    all)  return 0 ;;
+    fast) if is_slow_pin_group "$1"; then return 1; else return 0; fi ;;
+    slow) is_slow_pin_group "$1" ;;
+  esac
+}
+
 skip_runtime() { # name
   echo "skip $1 (runtime gate; --compile-only)"
   skipped=$((skipped + 1))
 }
 
-record_pin_result() { # name result
-  printf '%s\t%s\n' "$1" "$2" >> "$PIN_STATS_FILE"
+record_pin_result() { # name result duration_s
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$PIN_STATS_FILE"
 }
 
-report() { # name log rc
-  local name="$1" log="$2" rc="$3"
+report() { # name log rc duration_s
+  local name="$1" log="$2" rc="$3" duration="${4:-0.000}"
+  reported=$((reported + 1))
   if [[ "$rc" -eq 0 ]]; then
-    echo "ok   $name"
-    record_pin_result "$name" pass
+    echo "ok   $name (${duration}s) [$reported/$checked]"
+    record_pin_result "$name" pass "$duration"
   else
-    echo "FAIL $name (rc=$rc)"
+    echo "FAIL $name (rc=$rc, ${duration}s) [$reported/$checked]"
     tail -60 "$log" | sed 's/^/     /'
     fails+=("$name")
-    record_pin_result "$name" fail
+    record_pin_result "$name" fail "$duration"
+    if (( PIN_FAIL_FAST )); then
+      STOP_LAUNCH=1
+    fi
     # In CI the step log needs a token to read; an annotation is visible
     # through the public API, so name the group and the first failure line.
     if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
@@ -78,45 +150,110 @@ report() { # name log rc
   fi
 }
 
+register_job() { # name command...
+  local name="$1"; shift
+  checked=$((checked + 1))
+  local id="$checked"
+  printf '%s\n' "$name" > "$JOB_DIR/$id.name"
+  {
+    echo '#!/bin/bash'
+    printf 'exec'
+    printf ' %q' "$@"
+    echo
+  } > "$JOB_DIR/$id.sh"
+  chmod +x "$JOB_DIR/$id.sh"
+}
+
+register_missing_job() { # name script
+  local name="$1" script="$2"
+  checked=$((checked + 1))
+  local id="$checked"
+  printf '%s\n' "$name" > "$JOB_DIR/$id.name"
+  {
+    echo '#!/bin/bash'
+    printf 'echo %q >&2\n' "FAIL $name: missing $script"
+    echo 'exit 1'
+  } > "$JOB_DIR/$id.sh"
+  chmod +x "$JOB_DIR/$id.sh"
+}
+
 # run_sh NAME SCRIPT [args...]
 run_sh() {
-  local name="$1" script="$2" log
+  local name="$1" script="$2"
   shift 2
-  checked=$((checked + 1))
-  if [[ ! -f "$ROOT/$script" ]]; then
-    echo "FAIL $name: missing $script"
-    fails+=("$name")
-    record_pin_result "$name" fail
+  if ! should_run_group "$name"; then
+    tier_skipped=$((tier_skipped + 1))
     return
   fi
-  log="$LOG_DIR/$name.log"
-  timeout "$PIN_TIMEOUT" "$ROOT/$script" "$@" >"$log" 2>&1
-  report "$name" "$log" "$?"
+  if [[ ! -f "$ROOT/$script" ]]; then
+    register_missing_job "$name" "$script"
+    return
+  fi
+  register_job "$name" "$ROOT/$script" "$@"
 }
 
 # run_py NAME SCRIPT [args...]
 run_py() {
-  local name="$1" script="$2" log
+  local name="$1" script="$2"
   shift 2
-  checked=$((checked + 1))
-  if [[ ! -f "$ROOT/$script" ]]; then
-    echo "FAIL $name: missing $script"
-    fails+=("$name")
-    record_pin_result "$name" fail
+  if ! should_run_group "$name"; then
+    tier_skipped=$((tier_skipped + 1))
     return
   fi
-  log="$LOG_DIR/$name.log"
-  timeout "$PIN_TIMEOUT" python3 "$ROOT/$script" "$@" >"$log" 2>&1
-  report "$name" "$log" "$?"
+  if [[ ! -f "$ROOT/$script" ]]; then
+    register_missing_job "$name" "$script"
+    return
+  fi
+  register_job "$name" python3 "$ROOT/$script" "$@"
 }
 
 # run_movlb: the MOVLB pin takes the compiler through $JALV2.
 run_movlb() {
-  local log="$LOG_DIR/movlb.log"
-  checked=$((checked + 1))
-  timeout "$PIN_TIMEOUT" env JALV2="$CC" \
-    bash "$ROOT/unit-tests/test_skip_verify_movlb_regression.sh" >"$log" 2>&1
-  report "skip_verify_movlb" "$log" "$?"
+  if ! should_run_group "skip_verify_movlb"; then
+    tier_skipped=$((tier_skipped + 1))
+    return
+  fi
+  register_job "skip_verify_movlb" env JALV2="$CC" \
+    bash "$ROOT/unit-tests/test_skip_verify_movlb_regression.sh"
+}
+
+run_job_bg() { # id name
+  local id="$1" name="$2"
+  local t0 t1 rc dur_ms
+  t0=$(date +%s%N)
+  timeout "$PIN_TIMEOUT" bash "$JOB_DIR/$id.sh" >"$LOG_DIR/$name.log" 2>&1
+  rc=$?
+  t1=$(date +%s%N)
+  dur_ms=$(( (t1 - t0) / 1000000 ))
+  printf '%s\t%d.%03d\n' "$rc" "$((dur_ms / 1000))" "$((dur_ms % 1000))" \
+    > "$STATUS_DIR/$id"
+}
+
+run_jobs() {
+  local total=$checked
+  local launched=0 next status id name rc dur_s
+  local -A seen=()
+  while (( reported < total )); do
+    while (( launched < total && (launched - reported) < PIN_JOBS \
+             && STOP_LAUNCH == 0 )); do
+      next=$((launched + 1))
+      name=$(cat "$JOB_DIR/$next.name")
+      run_job_bg "$next" "$name" &
+      launched=$((launched + 1))
+    done
+    if (( launched == reported )); then
+      break
+    fi
+    wait -n || true
+    for status in "$STATUS_DIR"/*; do
+      id="${status##*/}"
+      [[ -n "${seen[$id]:-}" ]] && continue
+      IFS=$'\t' read -r rc dur_s < "$status" || { rc=1; dur_s=0.000; }
+      name=$(cat "$JOB_DIR/$id.name")
+      seen[$id]=1
+      report "$name" "$LOG_DIR/$name.log" "$rc" "$dur_s"
+    done
+  done
 }
 
 # GATE MODE (2026-11-24): the fat-pointer engine is the default and the
@@ -136,7 +273,7 @@ done
 
 cd "$ROOT" || exit 2
 
-echo "compile-pin gate: compiler=$CC"
+echo "compile-pin gate: compiler=$CC tier=$pin_tier jobs=$PIN_JOBS"
 
 # String / parser diagnostics
 run_sh string_error_paths          unit-tests/test_string_error_paths.sh "$CC"
@@ -440,6 +577,9 @@ run_py alias_devirt                unit-tests/test_alias_devirt.py "$CC"
 run_py test_stats                  unit-tests/test_test_stats.py
 # (test_pic32mx_clock_words.py is its own L1 gate in unit-tests/run_gates.sh.)
 
+echo "compile-pin gate: $checked group(s) selected, $tier_skipped not in tier, $skipped runtime-skipped; jobs=$PIN_JOBS"
+run_jobs
+
 if [[ -s "$PIN_STATS_FILE" ]]; then
   python3 "$ROOT/unit-tests/test_stats.py" \
     --record-tsv "$PIN_STATS_FILE" --kind compile-pin --suite compile-pin \
@@ -448,13 +588,13 @@ fi
 
 echo ""
 if [[ "${#fails[@]}" -gt 0 ]]; then
-  echo "RESULT: FAIL (${#fails[@]} of $checked pin groups failed)"
+  echo "RESULT: FAIL (${#fails[@]} failed of $checked selected pin groups; $reported reported, $((checked - reported)) not run; $tier_skipped not in tier)"
   printf '  failed: %s\n' "${fails[@]}"
   exit 1
 fi
-if [[ "$skipped" -gt 0 ]]; then
-  echo "RESULT: PASS ($checked pin groups, $skipped runtime skipped)"
+if (( skipped > 0 || tier_skipped > 0 )); then
+  echo "RESULT: PASS ($reported pin groups, $skipped runtime skipped, $tier_skipped not in tier)"
 else
-  echo "RESULT: PASS ($checked pin groups)"
+  echo "RESULT: PASS ($reported pin groups)"
 fi
 exit 0

@@ -5,18 +5,21 @@ Each simulator runner (gpsim, picsim, PIC32 QEMU, ESP32 QEMU), each
 compile-pin group, and each gate in ``run_gates.sh`` records one outcome per
 invocation.  Stats are accumulated in the local, gitignored file
 ``unit-tests/reports/test_stats.json`` so the same test's runs add up across
-suite invocations and gate levels.
+suite invocations and gate levels.  Runners also record wall-clock duration
+when available (per-test, per-pin-group, and per-gate), which the report
+exposes as average and total seconds.
 
 The report sorts by failure percentage (failures / runs), which is the "which
-tests fail most often" view.  ``--json`` exposes the same rows for later
+tests fail most often" view; ``--sort duration`` or ``--sort total`` is the
+"which tests take longest" view.  ``--json`` exposes the same rows for later
 tooling.
 
 Usage:
   python3 unit-tests/test_stats.py                 # failure report
-  python3 unit-tests/test_stats.py --all           # include clean tests
+  python3 unit-tests/test_stats.py --all --sort duration
   python3 unit-tests/test_stats.py --kind gpsim --top 20
   python3 unit-tests/test_stats.py --json --min-runs 5
-  python3 unit-tests/test_stats.py --record TEST --kind gpsim --suite SUITE --result pass
+  python3 unit-tests/test_stats.py --record TEST --kind gpsim --suite SUITE --result pass --duration 1.2
   python3 unit-tests/test_stats.py --record-tsv FILE --kind compile-pin --suite compile-pin
 
 The record modes are the hooks used by the runners.  The report does not use
@@ -83,7 +86,10 @@ def _normalize_id(test_id: object) -> str:
     return s
 
 
-def _update(path: str | Path, updates: list[tuple[str, bool, str, str]]) -> None:
+def _update(
+    path: str | Path,
+    updates: list[tuple[str, bool, str, str, float | None]],
+) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     lock_path = p.with_name(p.name + ".lock")
@@ -93,7 +99,7 @@ def _update(path: str | Path, updates: list[tuple[str, bool, str, str]]) -> None
         try:
             data = load_stats(p)
             now = _now()
-            for test_id, passed, kind, suite in updates:
+            for test_id, passed, kind, suite, duration_s in updates:
                 rec = data["tests"].get(test_id)
                 if not isinstance(rec, dict):
                     rec = {}
@@ -104,6 +110,18 @@ def _update(path: str | Path, updates: list[tuple[str, bool, str, str]]) -> None
                 rec["fails"] = int(rec.get("fails", 0)) + (0 if passed else 1)
                 rec["first_run"] = rec.get("first_run") or now
                 rec["last_run"] = now
+                if duration_s is not None:
+                    dur = float(duration_s)
+                    if dur < 0:
+                        raise ValueError(f"bad duration {duration_s!r} for {test_id}")
+                    rec["last_duration_s"] = dur
+                    rec["timed_runs"] = int(rec.get("timed_runs", 0)) + 1
+                    rec["total_duration_s"] = (
+                        float(rec.get("total_duration_s", 0.0)) + dur
+                    )
+                    rec["max_duration_s"] = max(
+                        float(rec.get("max_duration_s", 0.0)), dur
+                    )
                 if passed:
                     rec["last_result"] = "pass"
                 else:
@@ -129,27 +147,36 @@ def record_result(
     *,
     kind: str,
     suite: str,
+    duration_s: float | None = None,
     stats_path: str | Path | None = None,
 ) -> None:
-    """Record one test outcome."""
+    """Record one test outcome (optional wall-clock duration in seconds)."""
     _update(
         stats_path if stats_path is not None else DEFAULT_STATS,
-        [(_normalize_id(test_id), bool(passed), kind, suite)],
+        [(_normalize_id(test_id), bool(passed), kind, suite, duration_s)],
     )
 
 
 def record_results(
-    results: list[tuple[object, bool]],
+    results: list[tuple],
     *,
     kind: str,
     suite: str,
     stats_path: str | Path | None = None,
 ) -> None:
-    """Record a batch of (test_id, passed) outcomes in one locked update."""
-    updates = [
-        (_normalize_id(test_id), bool(passed), kind, suite)
-        for test_id, passed in results
-    ]
+    """Record a batch of (test_id, passed[, duration_s]) outcomes."""
+    updates: list[tuple[str, bool, str, str, float | None]] = []
+    for item in results:
+        if len(item) == 2:
+            test_id, passed = item
+            duration_s = None
+        elif len(item) == 3:
+            test_id, passed, duration_s = item
+        else:
+            raise ValueError(f"bad stats result tuple: {item!r}")
+        updates.append(
+            (_normalize_id(test_id), bool(passed), kind, suite, duration_s)
+        )
     if updates:
         _update(stats_path if stats_path is not None else DEFAULT_STATS, updates)
 
@@ -162,8 +189,8 @@ def record_tsv(
     prefix: str = "",
     stats_path: str | Path | None = None,
 ) -> int:
-    """Record a ``name<TAB>pass|fail`` results file; returns the row count."""
-    updates: list[tuple[str, bool, str, str]] = []
+    """Record ``name<TAB>pass|fail[<TAB>seconds]`` results; returns row count."""
+    updates: list[tuple[str, bool, str, str, float | None]] = []
     for raw in Path(tsv_path).read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -174,8 +201,16 @@ def record_tsv(
         name, result = parts[0], parts[1].strip().lower()
         if result not in ("pass", "fail"):
             raise ValueError(f"bad stats TSV result {result!r} in {raw!r}")
+        duration_s: float | None = None
+        if len(parts) >= 3 and parts[2].strip():
+            try:
+                duration_s = float(parts[2])
+            except ValueError as e:
+                raise ValueError(f"bad stats TSV duration in {raw!r}") from e
         test_id = f"{prefix}{name}" if prefix else name
-        updates.append((_normalize_id(test_id), result == "pass", kind, suite))
+        updates.append(
+            (_normalize_id(test_id), result == "pass", kind, suite, duration_s)
+        )
     if updates:
         _update(stats_path if stats_path is not None else DEFAULT_STATS, updates)
     return len(updates)
@@ -208,6 +243,13 @@ def report_entries(
         if not all_tests and fails == 0:
             continue
         rate = (fails * 100.0 / runs) if runs else 0.0
+        timed_runs = int(rec.get("timed_runs", 0))
+        total_duration = float(rec.get("total_duration_s", 0.0))
+        last_duration = rec.get("last_duration_s")
+        max_duration = rec.get("max_duration_s")
+        avg_duration = (
+            (total_duration / timed_runs) if timed_runs > 0 else None
+        )
         entries.append(
             {
                 "test": test_id,
@@ -217,6 +259,13 @@ def report_entries(
                 "passes": passes,
                 "fails": fails,
                 "fail_pct": round(rate, 4),
+                "timed_runs": timed_runs,
+                "avg_duration_s": (
+                    round(avg_duration, 4) if avg_duration is not None else None
+                ),
+                "last_duration_s": last_duration,
+                "total_duration_s": round(total_duration, 4),
+                "max_duration_s": max_duration,
                 "last_result": rec.get("last_result"),
                 "last_run": rec.get("last_run"),
                 "last_fail": rec.get("last_fail"),
@@ -229,6 +278,22 @@ def report_entries(
     elif sort_by == "runs":
         entries.sort(
             key=lambda e: (-e["runs"], -e["fails"], -e["fail_pct"], e["test"])
+        )
+    elif sort_by == "duration":
+        entries.sort(
+            key=lambda e: (
+                -(e["avg_duration_s"] if e["avg_duration_s"] is not None else -1.0),
+                -e["total_duration_s"],
+                e["test"],
+            )
+        )
+    elif sort_by == "total":
+        entries.sort(
+            key=lambda e: (
+                -e["total_duration_s"],
+                -(e["avg_duration_s"] if e["avg_duration_s"] is not None else -1.0),
+                e["test"],
+            )
         )
     elif sort_by == "rate":
         entries.sort(
@@ -258,9 +323,14 @@ def _print_report(
         for rec in stats.get("tests", {}).values()
         if isinstance(rec, dict)
     )
+    total_timed = sum(
+        int(rec.get("timed_runs", 0))
+        for rec in stats.get("tests", {}).values()
+        if isinstance(rec, dict)
+    )
     print(f"Regression test stats: {stats_path}")
     print(f"Updated: {stats.get('updated') or 'never'}")
-    print(f"Recorded: {total_tests} test(s), {total_runs} run(s)")
+    print(f"Recorded: {total_tests} test(s), {total_runs} run(s), {total_timed} timed")
     if kind:
         print(f"Filter kind: {kind}")
     if suite:
@@ -283,11 +353,27 @@ def _print_report(
             print("No failing tests recorded yet. Use --all to include clean tests.")
         return
 
-    print(f"{'Fail%':>7} {'Fails':>6} {'Runs':>6}  {'Kind':<12} {'Suite':<16} Test")
-    print(f"{'-' * 7} {'-' * 6} {'-' * 6}  {'-' * 12} {'-' * 16} {'-' * 30}")
+    print(
+        f"{'Fail%':>7} {'Fails':>6} {'Runs':>6} {'Avg s':>7} {'Total s':>8}  "
+        f"{'Kind':<12} {'Suite':<16} Test"
+    )
+    print(
+        f"{'-' * 7} {'-' * 6} {'-' * 6} {'-' * 7} {'-' * 8}  "
+        f"{'-' * 12} {'-' * 16} {'-' * 30}"
+    )
     for e in entries:
+        avg = (
+            f"{e['avg_duration_s']:7.2f}"
+            if e["avg_duration_s"] is not None
+            else f"{'-':>7}"
+        )
+        total = (
+            f"{e['total_duration_s']:8.2f}"
+            if e["timed_runs"] > 0
+            else f"{'-':>8}"
+        )
         print(
-            f"{e['fail_pct']:6.1f}% {e['fails']:6d} {e['runs']:6d}  "
+            f"{e['fail_pct']:6.1f}% {e['fails']:6d} {e['runs']:6d} {avg} {total}  "
             f"{e['kind']:<12} {e['suite']:<16} {e['test']}"
         )
 
@@ -308,9 +394,10 @@ def main(argv: list[str] | None = None) -> int:
         "--record-tsv",
         type=Path,
         metavar="FILE",
-        help="record a name<TAB>pass|fail results file",
+        help="record a name<TAB>pass|fail[<TAB>seconds] results file",
     )
     ap.add_argument("--result", choices=("pass", "fail"))
+    ap.add_argument("--duration", type=float, help="wall-clock seconds for --record")
     ap.add_argument("--kind", default="")
     ap.add_argument("--suite", default="")
     ap.add_argument("--prefix", default="")
@@ -324,9 +411,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--top", type=int, default=0, help="limit rows (0 = all)")
     ap.add_argument(
         "--sort",
-        choices=("rate", "fails", "runs"),
+        choices=("rate", "fails", "runs", "duration", "total"),
         default="rate",
-        help="sort key (default: failure percentage)",
+        help="sort key (default: failure percentage; duration = average per run)",
     )
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
@@ -342,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
             args.result == "pass",
             kind=args.kind or "unknown",
             suite=args.suite,
+            duration_s=args.duration,
             stats_path=args.stats_file,
         )
         print(f"recorded {args.record}: {args.result}")

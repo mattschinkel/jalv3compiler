@@ -16,17 +16,37 @@ compare modes against the original jalv2 (bin/old_versions/).
 Author: Matthew Schinkel, Copyright (c) 2026, all rights reserved.
 
 `run_gates.sh` — the tiered gate ladder (L0 build+syntax smoke,
-L1 runtime suites + compile-pin tests, L2 unit/compare + HEX manifest,
-L3 second QEMU suite + ASan corpus). `run_compile_pin_tests.sh` runs the
-`test_*` pin scripts in this folder.
+L1 runtime suites + the compile-pin fast tier, L2 the deferred pin tier +
+unit/compare/HEX manifest, L3 second QEMU suite + ASan corpus).
+`run_compile_pin_tests.sh` runs the `test_*` pin scripts in this folder.
+
+Compile-pin tiers and workers: `run_compile_pin_tests.sh` runs pins in
+parallel (`--jobs N`, default `JALV2_PIN_JOBS=8`) and prints per-group elapsed
+time and completion progress. `--fast-pins` is the deterministic
+compile/shape/parser tier; `--slow-pins` is the deferred runtime gpsim/QEMU,
+fuzz, plan-gate, and access-recipe tier. L1 runs fast and L2 runs slow, so
+the union is the full pin set. `--fail-fast` stops launching new groups after
+the first failure; `--compile-only` skips the four runtime pin groups for CI.
+
+Fast iteration: `run_gates.sh --fast` is L1 with change-class `--auto`, the
+fast pin tier, and no demo/picsim sweep. Add `--no-pins` for the tightest
+loop (runtime suites only). `--fail-fast` is explicit rather than implied:
+gpsim's fail-fast path is sequential, so the all-green iteration loop is
+faster without it (`--no-fail-fast` is the default). The default no-level
+run is L2 and escalates to L3 when green;
+use an explicit `--level 1` or `--level 2` to cap it. The sim cache is on for
+L1/L2 and off for L3. Explicit non-landing runs default to 4 ESP32 QEMU jobs; the default
+auto path and L3 keep the conservative 2. `JALV2_ESP32_JOBS` overrides.
 
 Regression-test stats: each gpsim/picsim/PIC32/ESP32 test, each compile-pin
-group, and each `run_gates.sh` gate records its pass/fail outcome in the
-local, gitignored `unit-tests/reports/test_stats.json`. Use
+group, and each `run_gates.sh` gate records its pass/fail outcome and
+wall-clock duration in the local, gitignored
+`unit-tests/reports/test_stats.json`. Use
 `python3 unit-tests/test_stats.py` to report failing tests sorted by failure
 percentage (`--all` includes clean tests; `--kind`/`--suite` filter;
-`--json` is for later tooling). History starts with the first instrumented
-run; the report is advisory and never a gate input.
+`--json` is for later tooling). `--sort duration` / `--sort total` show the
+slowest tests or groups. History starts with the first instrumented run; the
+report is advisory and never a gate input.
 
 Access-model flags (compiler): `-dump-plan <file>` writes the access-plan
 rows, and `-explain-access <file>:<line>` prints the access decisions made

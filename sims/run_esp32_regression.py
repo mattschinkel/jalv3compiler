@@ -20,6 +20,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import _lowprio
@@ -53,7 +54,7 @@ def list_suite_files(suite: Suite) -> list[Path]:
 
 
 def run_one(jal: Path, compiler: Path, quiet: bool,
-    smp: int = 1) -> tuple[Path, int, str]:
+    smp: int = 1) -> tuple[Path, int, str, float]:
     cmd = [
         str(VALIDATE),
         "--compiler",
@@ -67,6 +68,7 @@ def run_one(jal: Path, compiler: Path, quiet: bool,
     env = os.environ.copy()
     env.setdefault("JALV2_NO_REPORT_ARCHIVE", "1")
     env.setdefault("JALV2_NO_CHANGELOG_ENTRY", "1")
+    t0 = time.monotonic()
     p = subprocess.run(
         cmd,
         cwd=str(ROOT),
@@ -74,8 +76,9 @@ def run_one(jal: Path, compiler: Path, quiet: bool,
         capture_output=True,
         text=True,
     )
+    duration = time.monotonic() - t0
     out = (p.stdout or "") + (p.stderr or "")
-    return jal, p.returncode, out
+    return jal, p.returncode, out, duration
 
 
 def main() -> int:
@@ -83,7 +86,7 @@ def main() -> int:
     ap.add_argument("--list-suites", action="store_true")
     ap.add_argument("--suite", default="esp32")
     ap.add_argument("--run", action="store_true")
-    ap.add_argument("--jobs", type=int, default=int(os.environ.get("JALV2_TEST_JOBS", "16")))
+    ap.add_argument("--jobs", type=int, default=int(os.environ.get("JALV2_ESP32_JOBS", "2")))
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--compiler", type=Path, default=DEFAULT_COMPILER)
     ap.add_argument("--fail-fast", action="store_true")
@@ -122,7 +125,7 @@ def main() -> int:
     _runlock.acquire("esp32_suite")
     print(f"ESP32 suite {suite.id}: {len(files)} file(s), jobs={args.jobs}")
     failed: list[Path] = []
-    suite_results: list[tuple[Path, int]] = []
+    suite_results: list[tuple[Path, int, float]] = []
     seen: set[Path] = set()
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
         futs = {
@@ -130,8 +133,8 @@ def main() -> int:
                       args.smp): jal for jal in files
         }
         for fut in as_completed(futs):
-            jal, rc, out = fut.result()
-            suite_results.append((jal, rc))
+            jal, rc, out, duration = fut.result()
+            suite_results.append((jal, rc, duration))
             seen.add(jal)
             status = "PASS" if rc == 0 else "FAIL"
             print(f"  [{status}] {jal.relative_to(ROOT)}")
@@ -150,10 +153,10 @@ def main() -> int:
                 if jal in seen:
                     continue
                 try:
-                    jal2, rc, _ = fut.result()
+                    jal2, rc, _, duration = fut.result()
                 except Exception:
-                    jal2, rc = jal, 1
-                suite_results.append((jal2, rc))
+                    jal2, rc, duration = jal, 1, 0.0
+                suite_results.append((jal2, rc, duration))
                 seen.add(jal2)
 
     try:
@@ -163,7 +166,7 @@ def main() -> int:
         from test_stats import record_results
 
         record_results(
-            [(str(jal), rc == 0) for jal, rc in suite_results],
+            [(str(jal), rc == 0, duration) for jal, rc, duration in suite_results],
             kind="esp32",
             suite=suite.id,
         )
@@ -173,7 +176,7 @@ def main() -> int:
             file=sys.stderr,
         )
 
-    n_ok = len(files) - len(failed)
+    n_ok = sum(1 for _, rc, _ in suite_results if rc == 0)
     print(f"=== RESULT: {n_ok}/{len(files)} PASS ===")
     return 0 if not failed else 1
 

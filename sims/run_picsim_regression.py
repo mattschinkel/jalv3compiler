@@ -8,6 +8,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -17,6 +18,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--picsim", default=os.environ.get("PICSIM_DIR"))
     ap.add_argument("--compiler", default=str(ROOT / "bin" / "beta" / "jalv3-x86-64"))
+    ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("tests", nargs="*")
     args = ap.parse_args()
     if not args.picsim:
@@ -25,12 +27,19 @@ def main() -> int:
     if not tests:
         raise SystemExit("no tests found")
     failed = 0
+    ran = 0
     results = []
     for t in tests:
+        t0 = time.monotonic()
         r = subprocess.run([sys.executable, str(ROOT / "sims" / "picsim_validate_engine.py"),
                             t, "--picsim", args.picsim, "--compiler", args.compiler])
+        duration = time.monotonic() - t0
+        ran += 1
         failed += r.returncode != 0
-        results.append((t, r.returncode == 0))
+        results.append((t, r.returncode == 0, duration))
+        if r.returncode != 0 and args.fail_fast:
+            print(f"fail-fast: stopping after {t}", file=sys.stderr)
+            break
     try:
         unit_tests = str(ROOT / "unit-tests")
         if unit_tests not in sys.path:
@@ -43,7 +52,10 @@ def main() -> int:
             f"run_picsim_regression: warning: could not record test stats: {e}",
             file=sys.stderr,
         )
-    print(f"{len(tests) - failed}/{len(tests)} passed")
+    if ran == len(tests):
+        print(f"{ran - failed}/{ran} passed")
+    else:
+        print(f"{ran - failed}/{ran} passed (fail-fast; {len(tests) - ran} not run)")
     return 1 if failed else 0
 
 

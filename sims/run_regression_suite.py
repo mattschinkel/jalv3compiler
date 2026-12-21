@@ -55,6 +55,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 import _lowprio
 import _runlock
@@ -311,9 +312,10 @@ def _run_validate(
     jal: Path,
     validate_args: list[str],
     quiet: bool,
-) -> tuple[int, str]:
+) -> tuple[int, str, float]:
     script = root / "sims" / "jal_gpsim_validate.sh"
     cmd = [str(script)] + validate_args + (["--quiet"] if quiet else []) + [str(jal)]
+    t0 = time.monotonic()
     p = subprocess.run(
         cmd,
         cwd=root,
@@ -322,15 +324,16 @@ def _run_validate(
         encoding="utf-8",
         errors="replace",
     )
+    duration = time.monotonic() - t0
     log = (p.stdout or "") + (p.stderr or "")
     hdr = f"\n========================================\n{jal}\n========================================\n"
-    return p.returncode, hdr + log
+    return p.returncode, hdr + log, duration
 
 
 def _record_gpsim_stats(
     root: Path,
     suite_id: str,
-    items: list[tuple[Path, int]],
+    items: list[tuple[Path, int, float]],
     args: argparse.Namespace,
 ) -> None:
     """Accumulate per-test pass/fail stats; baseline runs are not mixed in."""
@@ -343,7 +346,7 @@ def _record_gpsim_stats(
         from test_stats import record_results
 
         record_results(
-            [(str(jal), rc == 0) for jal, rc in items],
+            [(str(jal), rc == 0, duration) for jal, rc, duration in items],
             kind="gpsim",
             suite=suite_id,
         )
@@ -399,10 +402,10 @@ def _run_validate_phase(
         )
         print()
         passed = 0
-        run_results: list[tuple[Path, int]] = []
+        run_results: list[tuple[Path, int, float]] = []
         for jal in jals:
-            rc, log = _run_validate(root, jal, validate_args, args.quiet)
-            run_results.append((jal, rc))
+            rc, log, duration = _run_validate(root, jal, validate_args, args.quiet)
+            run_results.append((jal, rc, duration))
             if args.quiet:
                 if rc == 0:
                     print(f"OK   {prefix}{jal.name}")
@@ -436,39 +439,39 @@ def _run_validate_phase(
     print()
 
     assert workdir is not None
-    results: list[tuple[int, str]] = [(-1, "")] * len(jals)
+    results: list[tuple[int, str, float]] = [(-1, "", 0.0)] * len(jals)
 
-    def _work(idx: int, jal: Path) -> tuple[int, int, str]:
-        rc, log = _run_validate(root, jal, validate_args, args.quiet)
-        return idx, rc, log
+    def _work(idx: int, jal: Path) -> tuple[int, int, str, float]:
+        rc, log, duration = _run_validate(root, jal, validate_args, args.quiet)
+        return idx, rc, log, duration
 
     with ThreadPoolExecutor(max_workers=max_jobs) as ex:
         futs = [ex.submit(_work, i, j) for i, j in enumerate(jals)]
         for fut in as_completed(futs):
-            idx, rc, log = fut.result()
-            results[idx] = (rc, log)
+            idx, rc, log, duration = fut.result()
+            results[idx] = (rc, log, duration)
 
-    for k, ((rc, log), jal) in enumerate(zip(results, jals), start=1):
+    for k, ((rc, log, duration), jal) in enumerate(zip(results, jals), start=1):
         (workdir / f"job-{k}.log").write_text(log, encoding="utf-8")
         (workdir / f"job-{k}.rc").write_text("0" if rc == 0 else "1", encoding="utf-8")
 
     _record_gpsim_stats(
         root,
         suite_id,
-        [(jal, rc) for jal, (rc, _) in zip(jals, results)],
+        [(jal, rc, duration) for jal, (rc, _, duration) in zip(jals, results)],
         args,
     )
 
-    failed = any(rc != 0 for rc, _ in results)
-    npass = sum(1 for rc, _ in results if rc == 0)
-    nfail = sum(1 for rc, _ in results if rc != 0)
+    failed = any(rc != 0 for rc, _, _ in results)
+    npass = sum(1 for rc, _, _ in results if rc == 0)
+    nfail = sum(1 for rc, _, _ in results if rc != 0)
     keep = Path(args.keep_logs).resolve() if args.keep_logs else None
 
     if args.quiet:
         print()
         print(f"run_regression_suite (quiet summary) [{suite_id}]:")
         failed_names: list[str] = []
-        for jal, (rc, _) in zip(jals, results):
+        for jal, (rc, _, _) in zip(jals, results):
             if rc == 0:
                 print(f"OK   {prefix}{jal.name}")
             else:
@@ -483,7 +486,7 @@ def _run_validate_phase(
                 file=sys.stderr,
             )
             print("Hint: re-run without --quiet for full per-test logs.", file=sys.stderr)
-            for k, (jal, (rc, _)) in enumerate(zip(jals, results), start=1):
+            for k, (jal, (rc, _, _)) in enumerate(zip(jals, results), start=1):
                 if rc != 0:
                     logf = workdir / f"job-{k}.log"
                     print(f"--- tail {prefix}{jal.name} ---", file=sys.stderr)
@@ -496,14 +499,14 @@ def _run_validate_phase(
         print(f"run_regression_suite: suite {suite_id!r} all OK ({len(jals)} files)")
         return 0, npass, nfail, len(jals)
 
-    for _, log in results:
+    for _, log, _ in results:
         sys.stdout.write(log)
     if keep:
         _copy_keep_logs(keep, workdir, jals, subdir=keep_log_subdir)
     print()
     if failed:
         print(f"run_regression_suite: suite {suite_id!r} failed files:", file=sys.stderr)
-        for jal, (rc, _) in zip(jals, results):
+        for jal, (rc, _, _) in zip(jals, results):
             if rc != 0:
                 print(f"  {jal}", file=sys.stderr)
         print("run_regression_suite: one or more tests failed", file=sys.stderr)
