@@ -1,0 +1,85 @@
+-- ------------------------------------------------------
+-- Title: 16F887 gpsim witness — ISR bank switch and high-bank scalars
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The existing 16F887 ISR chunk-walk witness exercises FSR/IRP bank
+--    crossing with arrays.  This one exercises ordinary scalar RAM:
+--    ISR-owned bytes in bank 2, a mainline-owned byte in bank 1, and the
+--    done flag in bank 3.  Three Timer0 interrupts fire while the mainline
+--    reads and rewrites the bank-1 byte.  The ISR must stage RP1:RP0 for
+--    its bank-2 updates, and the saved STATUS must restore the interrupted
+--    mainline's bank before its next bank-1 access.
+--
+-- @gpsim_validate begin
+-- steps: 600000
+-- frequency_hz: auto
+-- expect byte v__check_step 1
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v__done 1
+-- expect byte v__main_high 0x5A
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_16f887_device
+include regression
+
+var volatile byte _main_high at 0xA0 = 0
+var volatile byte _isr_high at 0x110 = 0
+var volatile byte _isr_cnt at 0x111 = 0
+var volatile byte _done at 0x190 = 0
+
+procedure _t0_isr() is
+   pragma interrupt
+
+   if !INTCON_T0IF then
+      return
+   end if
+   INTCON_T0IF = off
+   _isr_cnt = _isr_cnt + 1
+   _isr_high = _isr_high + 1
+end procedure
+
+procedure _run() is
+   regression_begin_run()
+
+   _main_high = 0x5A
+
+   OPTION_REG_T0CS = low
+   OPTION_REG_PSA = low
+   OPTION_REG_PS = 0b000      -- 1:2 -> overflow every 512 cycles
+   TMR0 = 0
+   INTCON_T0IE = on
+   INTCON_GIE = on
+
+   while _isr_cnt < 3 loop
+      if _main_high != 0x5A then
+         _check_failed = true
+      end if
+      _main_high = 0x5A
+   end loop
+
+   INTCON_GIE = off
+   INTCON_T0IE = off
+
+   if _isr_cnt < 3 then
+      _check_failed = true
+   end if
+   if _isr_high != _isr_cnt then
+      _check_failed = true
+   end if
+   if _main_high != 0x5A then
+      _check_failed = true
+   end if
+
+   _done = 1
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+forever loop
+end loop

@@ -1,0 +1,54 @@
+-- ------------------------------------------------------
+-- Title: 12F1840 compiler regression — user scalars in high bank
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The 12F1840 core/SFR tests use bank switching for SFRs and the array
+--    tests use FSR/IRP; this short witness covers ordinary user RAM in the
+--    upper banks: a byte at 0xA0 (bank 1), a word at 0x120 (bank 2), and a
+--    low-bank byte, all written and read back through MOVLB bank selects.
+--
+-- @gpsim_validate begin
+-- steps: 200000
+-- frequency_hz: auto
+-- expect byte v__check_step 1
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v__low 0x11
+-- expect byte v__high 0x22
+-- expect word_le v__high_word 0x3344
+-- expect byte v__done 1
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_12f1840_device
+include regression
+
+var volatile byte _low at 0x30 = 0
+var volatile byte _high at 0xA0 = 0
+var volatile word _high_word at 0x120 = 0
+var volatile byte _done = 0
+
+regression_begin_run()
+
+_low = 0x11
+_high = 0x22
+_high_word = 0x3344
+
+if _low != 0x11 then
+   _check_failed = true
+end if
+if _high != 0x22 then
+   _check_failed = true
+end if
+if _high_word != 0x3344 then
+   _check_failed = true
+end if
+
+_done = 1
+regression_checkpoint()
+regression_pass_led_if_clean()
+
+forever loop
+end loop

@@ -1,0 +1,102 @@
+-- ------------------------------------------------------
+-- Title: 18F4620 gpsim witness — ISR bank switch and high-bank scalars
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    The generic PIC18 ISR test uses only access-bank state.  This witness
+--    puts the ISR counters in bank 1 and the mainline counters in bank 2,
+--    then interrupts the mainline three times.  The ISR must stage its own
+--    BSR before touching the bank-1 counters, and `retfie fast` must restore
+--    the interrupted mainline's BSR so the bank-2 mainline values survive.
+--    The BSR optimizer treats ISR entry as indeterminate; this is the
+--    runtime pin for that rule.
+--
+-- @gpsim_validate begin
+-- steps: 300000
+-- frequency_hz: auto
+-- expect byte v__check_step 1
+-- expect byte v__gpsim_regression_flags 0
+-- expect byte v__isr_cnt 3
+-- expect byte v__isr_high 3
+-- expect byte v__main_high 0x5A
+-- expect byte v__main_cnt 3
+-- expect byte v__done 1
+-- @gpsim_validate end
+-- ------------------------------------------------------
+
+include regression_18f4620_device
+include regression
+
+-- ISR-owned bank-1 counters and mainline-owned bank-2 counters.
+var volatile byte _isr_high at 0x100 = 0
+var volatile byte _isr_cnt at 0x101 = 0
+var volatile byte _main_high at 0x200 = 0
+var volatile byte _main_cnt at 0x201 = 0
+var volatile byte _done at 0x202 = 0
+
+procedure _int0_isr() is
+   pragma interrupt
+
+   if !INTCON_INT0IF then
+      return
+   end if
+   INTCON_INT0IF = off
+   _isr_cnt = _isr_cnt + 1
+   _isr_high = _isr_high + 1
+end procedure
+
+procedure _run() is
+   var byte i
+
+   regression_begin_run()
+
+   pin_B0_direction = OUTPUT
+   INTCON2_INTEDG0 = true
+   INTCON_INT0IE = off
+   INTCON_INT0IF = off
+   intcon_gie = off
+   pin_B0 = low
+
+   _main_high = 0x5A
+   _main_cnt = 0
+
+   for 3 using i loop
+      INTCON_INT0IF = off
+      INTCON_INT0IE = on
+      intcon_gie = on
+      pin_B0 = low
+      pin_B0 = high
+      while _isr_cnt != i + 1 loop
+      end loop
+      intcon_gie = off
+      INTCON_INT0IE = off
+      if _main_high != 0x5A then
+         _check_failed = true
+      end if
+      _main_cnt = _main_cnt + 1
+   end loop
+
+   if _isr_cnt != 3 then
+      _check_failed = true
+   end if
+   if _isr_high != 3 then
+      _check_failed = true
+   end if
+   if _main_high != 0x5A then
+      _check_failed = true
+   end if
+   if _main_cnt != 3 then
+      _check_failed = true
+   end if
+
+   _done = 1
+   regression_checkpoint()
+   regression_pass_led_if_clean()
+end procedure
+
+_run()
+
+forever loop
+end loop
