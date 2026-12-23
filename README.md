@@ -5,7 +5,7 @@ JAL is a high-level programming language designed to simplify development
 for Microchip PIC microcontrollers by abstracting away many of the complexities 
 of low-level hardware programming. Its syntax is loosely based on Pascal.
 
-## New in JALv3 — what this means for your programs
+## New in JALv3
 
 - **New target families: PIC32 (MIPS32) and ESP32 (Xtensa LX6)** — in
   addition to the original PIC10–PIC18, with device files generated from
