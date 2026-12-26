@@ -5,7 +5,9 @@
  ** MIPS has a flat 32-bit address space (no banking). Variables that
  ** need storage and do not already have an explicit `at` address are
  ** placed consecutively in RAM starting at MIPS_RAM_BASE (0x80000000),
- ** each naturally aligned to its own size.
+ ** each naturally aligned to its own size.  Explicit `at` RAM placements
+ ** reserve their bytes; the allocator skips those ranges instead of
+ ** overlaying them.
  ** Copyright (c) 2026, Matthew Schinkel
  ** All rights reserved
  **
@@ -39,6 +41,206 @@ variable_sz_t mips_def_storage_sz(pfile_t *pf, variable_def_t def)
  * overlapping the linear layout. */
 static unsigned long mips_ram_next;
 
+/* Explicit `at` RAM placements.  The allocator must never hand these
+ * bytes to an ordinary variable: a pinned USB BDT or buffer is owned by
+ * the source, not by the compiler.  Sorted, merged, half-open ranges in
+ * offset-from-MIPS_RAM_BASE form. */
+typedef struct mips_ram_pin_ {
+  unsigned long lo;
+  unsigned long hi;
+} mips_ram_pin_t;
+
+static mips_ram_pin_t *mips_ram_pins;
+static size_t          mips_ram_pin_ct;
+static size_t          mips_ram_pin_alloc;
+
+static unsigned long mips_ram_align_up(unsigned long addr, unsigned long align)
+{
+  return (addr + align - 1UL) & ~(align - 1UL);
+}
+
+static void mips_ram_pin_add(unsigned long lo, unsigned long hi)
+{
+  mips_ram_pin_t *tmp;
+
+  if (hi <= lo) {
+    return;
+  }
+  if (mips_ram_pin_ct == mips_ram_pin_alloc) {
+    size_t n;
+
+    n = mips_ram_pin_alloc ? (2U * mips_ram_pin_alloc) : 16U;
+    tmp = REALLOC(mips_ram_pins, n * sizeof(*tmp));
+    if (!tmp) {
+      return;
+    }
+    mips_ram_pins      = tmp;
+    mips_ram_pin_alloc = n;
+  }
+  mips_ram_pins[mips_ram_pin_ct].lo = lo;
+  mips_ram_pins[mips_ram_pin_ct].hi = hi;
+  mips_ram_pin_ct++;
+}
+
+static void mips_ram_pin_sort_merge(void)
+{
+  size_t         ii;
+  size_t         jj;
+  mips_ram_pin_t key;
+
+  for (ii = 1; ii < mips_ram_pin_ct; ii++) {
+    key = mips_ram_pins[ii];
+    jj  = ii;
+    while (jj && (mips_ram_pins[jj - 1].lo > key.lo)) {
+      mips_ram_pins[jj] = mips_ram_pins[jj - 1];
+      jj--;
+    }
+    mips_ram_pins[jj] = key;
+  }
+  jj = 0;
+  for (ii = 0; ii < mips_ram_pin_ct; ii++) {
+    if (jj && (mips_ram_pins[ii].lo <= mips_ram_pins[jj - 1].hi)) {
+      if (mips_ram_pins[ii].hi > mips_ram_pins[jj - 1].hi) {
+        mips_ram_pins[jj - 1].hi = mips_ram_pins[ii].hi;
+      }
+    } else {
+      mips_ram_pins[jj] = mips_ram_pins[ii];
+      jj++;
+    }
+  }
+  mips_ram_pin_ct = jj;
+}
+
+static boolean_t mips_ram_pin_hit(unsigned long lo, unsigned long hi,
+    unsigned long *next)
+{
+  size_t ii;
+
+  for (ii = 0; ii < mips_ram_pin_ct; ii++) {
+    if ((lo < mips_ram_pins[ii].hi)
+        && (mips_ram_pins[ii].lo < hi)) {
+      if (next) {
+        *next = mips_ram_pins[ii].hi;
+      }
+      return BOOLEAN_TRUE;
+    }
+  }
+  return BOOLEAN_FALSE;
+}
+
+/* Allocate `sz` bytes at `align`, skipping every explicit pin.  With no
+ * pins this is the original bump allocation, byte-for-byte. */
+static unsigned long mips_ram_alloc_ofs(unsigned long sz, unsigned long align)
+{
+  unsigned long ofs;
+  unsigned long next;
+
+  ofs = mips_ram_align_up(mips_ram_next, align);
+  while (mips_ram_pin_hit(ofs, ofs + sz, &next)) {
+    ofs = mips_ram_align_up(next, align);
+  }
+  mips_ram_next = ofs + sz;
+  return ofs;
+}
+
+/* A pinned address may be spelled as a RAM offset, KSEG0 or KSEG1.
+ * All three name the same physical RAM byte. */
+static boolean_t mips_ram_pin_offset(pfile_t *pf, variable_base_t base,
+    unsigned long *ofs)
+{
+  unsigned long top;
+  unsigned long size;
+  unsigned long b;
+
+  top = mips_ram_top(pf);
+  if (top <= MIPS_RAM_BASE) {
+    return BOOLEAN_FALSE;
+  }
+  size = top - MIPS_RAM_BASE;
+  b    = (unsigned long) base;
+  if (b < 0x80000000UL) {
+    *ofs = b;
+  } else if (b < 0xA0000000UL) {
+    *ofs = b - 0x80000000UL;
+  } else if (b < 0xC0000000UL) {
+    *ofs = b - 0xA0000000UL;
+  } else {
+    return BOOLEAN_FALSE;
+  }
+  return (*ofs < size) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+}
+
+static void mips_ram_pin_collect(pfile_t *pf)
+{
+  pfile_proc_t *proc;
+  unsigned long ram_size;
+
+  mips_ram_pin_ct = 0;
+  if (mips_ram_top(pf) <= MIPS_RAM_BASE) {
+    return;
+  }
+  ram_size = mips_ram_top(pf) - MIPS_RAM_BASE;
+  for (proc = pfile_proc_root_get(pf);
+       proc;
+       proc = pfile_proc_next(proc)) {
+    pfile_block_t *blk;
+
+    for (blk = pfile_proc_block_root_get(proc);
+         blk;
+         blk = pfile_block_next(blk)) {
+      variable_t v;
+
+      for (v = pfile_block_variable_list_head(blk);
+           v;
+           v = variable_link_get(v)) {
+        variable_def_t def;
+        variable_sz_t  sz;
+        size_t         ii;
+
+        /* Compiler synthetics (_btempN, procedure pseudo-variables) have
+         * no source origin; their base 0 is a marker, not a pin. */
+        if (variable_master_get(v)
+            || (VARIABLE_DEF_TYPE_FUNCTION == variable_type_get(v))
+            || !variable_origin_get(v)) {
+          continue;
+        }
+        def = variable_def_get(v);
+        if (!def) {
+          continue;
+        }
+        sz = mips_def_storage_sz(pf, def);
+        if (!sz && variable_def_flag_test(def, VARIABLE_DEF_FLAG_BIT)) {
+          sz = 1;
+        }
+        if (!sz) {
+          continue;
+        }
+        for (ii = 0; ii < VARIABLE_MIRROR_CT; ii++) {
+          variable_base_t base;
+          unsigned long   lo;
+          unsigned long   hi;
+
+          base = variable_base_get(v, ii);
+          if (VARIABLE_BASE_UNKNOWN == base) {
+            continue;
+          }
+          if (!mips_ram_pin_offset(pf, base, &lo)) {
+            continue;
+          }
+          hi = lo + (unsigned long) sz;
+          if (hi > ram_size) {
+            hi = ram_size;
+          }
+          if (hi > lo) {
+            mips_ram_pin_add(lo, hi);
+          }
+        }
+      }
+    }
+  }
+  mips_ram_pin_sort_merge();
+}
+
 /* ---------- shared indirect-call protocol (libcore indirect_alg) -----
  * The inbox sizing, caller marshalling and callee PROC_ENTER/LEAVE
  * copies live once in indirect_alg.c; this table supplies the MIPS
@@ -50,7 +252,11 @@ static unsigned long mips_ram_next;
 /* A4 teardown: the next compile allocates RAM from the bottom again. */
 void mips_var_state_reset(void)
 {
-  mips_ram_next = 0;
+  mips_ram_next       = 0;
+  mips_ram_pin_ct     = 0;
+  mips_ram_pin_alloc  = 0;
+  FREE(mips_ram_pins);
+  mips_ram_pins       = 0;
 }
 
 static unsigned mips_ialg_def_bytes(pfile_t *pf, variable_def_t def)
@@ -73,20 +279,21 @@ const ialg_ops_t mips_ialg_ops = {
 
 static void mips_var_overlay_indirect(pfile_t *pf)
 {
-  unsigned need = ialg_max_signature(pf, &mips_ialg_ops);
+  unsigned      need = ialg_max_signature(pf, &mips_ialg_ops);
+  unsigned long ofs;
 
   ialg_inbox_set(0, 0);
   if (!need) {
     return;
   }
-  mips_ram_next = (mips_ram_next + 3UL) & ~3UL;
-  mips_ram_next += need;
-  ialg_inbox_set(mips_ram_next - need, need);
+  ofs = mips_ram_alloc_ofs((unsigned long) need, 4UL);
+  ialg_inbox_set(ofs, need);
 }
 
 void mips_var_place(pfile_t *pf, variable_t v, variable_sz_t sz)
 {
   unsigned long align;
+  unsigned long ofs;
 
   if (!v || !sz) {
     return;
@@ -99,9 +306,8 @@ void mips_var_place(pfile_t *pf, variable_t v, variable_sz_t sz)
   } else {
     align = 1;
   }
-  mips_ram_next = (mips_ram_next + align - 1) & ~(align - 1);
-  variable_base_set(v, (variable_base_t) mips_ram_next, 0);
-  mips_ram_next += sz;
+  ofs = mips_ram_alloc_ofs((unsigned long) sz, align);
+  variable_base_set(v, (variable_base_t) ofs, 0);
   if (pf && (mips_ram_next > mips_data_max(pf))) {
     pfile_log(pf, PFILE_LOG_ERR,
         "PIC32 data (%lu bytes) exceeds SRAM reserve (max %lu)",
@@ -249,6 +455,7 @@ void mips_var_alloc(pfile_t *pf)
    * MIPS_RAM_BASE). Offsets past the device's data ceiling
    * (mips_data_max: RAM top minus the stack reserve) would collide
    * with the stack. */
+  mips_ram_pin_collect(pf);
   mips_ram_next = 0;
   ialg_inbox_set(0, 0);
   for (proc = pfile_proc_root_get(pf);

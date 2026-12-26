@@ -428,6 +428,9 @@ run_sh pointer_pseudo_binds        unit-tests/test_pointer_pseudo_binds.sh "$CC"
 run_sh multibank_array_errors      unit-tests/test_multibank_array_errors.sh "$CC"
 run_sh pic_data_alloc_padding      unit-tests/test_pic_data_alloc_padding.sh "$CC"
 run_sh pic_shared_window_pins      unit-tests/test_pic_shared_window_pins.sh "$CC"
+# PIC32 explicit `at` RAM pins must reserve their ranges too.  KSEG0 and
+# KSEG1 spellings of the same physical address both count.
+run_sh pic32_pin_reservation       unit-tests/test_pic32_pin_reservation.sh "$CC"
 run_sh pointer_array_capacity      unit-tests/test_pointer_array_capacity.sh "$CC"
 run_sh pointer_array_chunk_init    unit-tests/test_pointer_array_chunk_init.sh "$CC"
 run_sh fat_pointer_tags           unit-tests/test_fat_pointer_tags.sh "$CC"
