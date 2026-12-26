@@ -145,8 +145,8 @@ static unsigned long mips_ram_alloc_ofs(unsigned long sz, unsigned long align)
 
 /* A pinned address may be spelled as a RAM offset, KSEG0 or KSEG1.
  * All three name the same physical RAM byte. */
-static boolean_t mips_ram_pin_offset(pfile_t *pf, variable_base_t base,
-    unsigned long *ofs)
+static boolean_t mips_ram_offset_of(pfile_t *pf, variable_base_t base,
+    boolean_t allow_top, unsigned long *ofs)
 {
   unsigned long top;
   unsigned long size;
@@ -167,19 +167,30 @@ static boolean_t mips_ram_pin_offset(pfile_t *pf, variable_base_t base,
   } else {
     return BOOLEAN_FALSE;
   }
+  if (allow_top) {
+    return (*ofs <= size) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+  }
   return (*ofs < size) ? BOOLEAN_TRUE : BOOLEAN_FALSE;
+}
+
+static boolean_t mips_ram_pin_offset(pfile_t *pf, variable_base_t base,
+    unsigned long *ofs)
+{
+  return mips_ram_offset_of(pf, base, BOOLEAN_FALSE, ofs);
 }
 
 static void mips_ram_pin_collect(pfile_t *pf)
 {
   pfile_proc_t *proc;
   unsigned long ram_size;
+  unsigned long data_max;
 
   mips_ram_pin_ct = 0;
   if (mips_ram_top(pf) <= MIPS_RAM_BASE) {
     return;
   }
   ram_size = mips_ram_top(pf) - MIPS_RAM_BASE;
+  data_max = mips_data_max(pf);
   for (proc = pfile_proc_root_get(pf);
        proc;
        proc = pfile_proc_next(proc)) {
@@ -231,10 +242,50 @@ static void mips_ram_pin_collect(pfile_t *pf)
           if (hi > ram_size) {
             hi = ram_size;
           }
+          if (hi > data_max) {
+            const char *nm = variable_name_get(v);
+
+            pfile_log(pf, PFILE_LOG_ERR,
+                "PIC32 explicit RAM placement %s at 0x%08lX (%lu bytes) "
+                "overlaps the stack reserve (data limit 0x%08lX)",
+                nm ? nm : "?", (unsigned long) (MIPS_RAM_BASE + lo),
+                (unsigned long) sz,
+                (unsigned long) (MIPS_RAM_BASE + data_max));
+          }
           if (hi > lo) {
             mips_ram_pin_add(lo, hi);
           }
         }
+      }
+    }
+  }
+  {
+    size_t ii;
+    size_t ct;
+
+    ct = pfile_data_remove_ct_get(pf);
+    for (ii = 0; ii < ct; ii++) {
+      ulong         lo;
+      ulong         hi;
+      unsigned long lo_ofs;
+      unsigned long hi_ofs;
+      unsigned long hi_end;
+
+      if (!pfile_data_remove_get(pf, ii, &lo, &hi)) {
+        continue;
+      }
+      if (!mips_ram_offset_of(pf, (variable_base_t) lo, BOOLEAN_TRUE,
+            &lo_ofs)
+          || !mips_ram_offset_of(pf, (variable_base_t) hi, BOOLEAN_TRUE,
+            &hi_ofs)) {
+        continue;
+      }
+      if ((lo_ofs >= ram_size) || (hi_ofs < lo_ofs)) {
+        continue;
+      }
+      hi_end = (hi_ofs >= ram_size) ? ram_size : (hi_ofs + 1UL);
+      if (hi_end > lo_ofs) {
+        mips_ram_pin_add(lo_ofs, hi_end);
       }
     }
   }

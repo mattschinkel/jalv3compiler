@@ -176,6 +176,10 @@ ulong pfile_code_location_get(pfile_t *pf);
 /* `pragma data` extents (all targets; libpic32 uses the top as RAM end). */
 void  pfile_data_range_add(pfile_t *pf, ulong lo, ulong hi);
 ulong pfile_data_high_get(const pfile_t *pf);
+void  pfile_data_remove_add(pfile_t *pf, ulong lo, ulong hi);
+size_t pfile_data_remove_ct_get(const pfile_t *pf);
+boolean_t pfile_data_remove_get(const pfile_t *pf, size_t ii,
+    ulong *lo, ulong *hi);
 
 
 int pfile_ch_get(pfile_t *pf);

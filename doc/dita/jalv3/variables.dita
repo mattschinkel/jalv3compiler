@@ -13,7 +13,7 @@
 
     <codeblock>          VAR [VOLATILE] [SHARED] type[*<i>cexpr</i>] <i>identifier</i> [ '[' [ <i>cexpr</i> ] 
              '] ' ]
-             [ { AT <i>cexpr</i> [ ':' <i>bit</i> ] | <i>var</i> [ ':' <i>bit</i> ] | '{' <i>cexpr1</i>[',' 
+             [ { AT <i>cexpr</i> [ ':' <i>bit</i> ] [ ALIGN <i>cexpr</i> ] | <i>var</i> [ ':' <i>bit</i> ] | '{' <i>cexpr1</i>[','
              <i>cexpr2</i>...] '}' | IS <i>var</i> } ]
              [ '=' <i>cexpr</i> | '{' <i>cexpr1</i>',' ... '}' | '"'...'"' ]
              [',' <i>identifier2</i>...]</codeblock>
@@ -79,14 +79,20 @@
     <lq>BIT arrays are supported; see <xref href="bit_arrays.dita"/> for the
     packed form <codeph>VAR BIT flags[32]</codeph>.</lq>
 
-    <p>AT <i>cexpr</i> [ ':' bit ]</p>
+    <p>AT <i>cexpr</i> [ ':' bit ] [ ALIGN <i>cexpr</i> ]</p>
 
     <lq>Places the new variable at location <i>cexpr</i>. If it is a BIT
     variable, [ ':' <i>bit</i>] defines the bit offset with the location. Any
     location uses for explicit placement will not be allocated to another
     variable.</lq>
 
-    <codeblock>          VAR BYTE fixed_variable at 0x20</codeblock>
+    <lq>The optional ALIGN <i>cexpr</i> checks that an absolute address is a
+    multiple of the given positive power-of-two value. It does not move the
+    variable; it is a compile-time alignment check. On PIC32 an explicit
+    placement may not enter the stack reserve.</lq>
+
+    <codeblock>          VAR BYTE fixed_variable at 0x20
+          VAR BYTE bdt[256] at 0x80000800 align 512</codeblock>
 
     <p>AT <i>var</i> [ ':' <i>bit</i> ]</p>
 

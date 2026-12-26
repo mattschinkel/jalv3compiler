@@ -1345,6 +1345,7 @@ static void jal_parse_pragma_data_common(pfile_t *pf,
             break;
           case JAL_PARSE_PRAGMA_DATA_COMMON_DATA_REMOVE:
             pic_data_bank_list_remove_range(pf, lo, hi);
+            pfile_data_remove_add(pf, (ulong) lo, (ulong) hi);
             break;
         }
       }

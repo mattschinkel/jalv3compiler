@@ -1,0 +1,81 @@
+-- ------------------------------------------------------
+-- Title: PIC32MX270F256B @sim_validate — explicit RAM pin reservation
+--
+-- Author: Matthew Schinkel, Copyright (c) 2026 all rights reserved.
+-- Compiler: JALv2
+--
+-- Description:
+--    MX twin of the MZ pin-reservation witness: a pinned BDT-shaped buffer
+--    is followed by task state, an indirect call, wide arithmetic and
+--    packed-bit actual normalization.  The normal data is sized so those
+--    late allocations cross the pin on a bump allocator; the sentinels must
+--    survive.
+--
+-- Notes:
+--    ./bin/beta/jalv3-x86-64 -s 'lib;tests' \
+--        sims/pic32/32mx270f256b_pin_reservation.jal
+--
+-- @sim_validate begin
+-- duration_s: 2.0
+-- machine: pic32mx7-explorer16
+-- expect byte v__pin_ok 1
+-- expect byte v__late_ok 3
+-- expect byte v__task_hits 2
+-- @sim_validate end
+
+include 32mx270f256b
+pragma target clock 40_000_000
+pragma target OSC FRC_SPLL
+pragma target image pfm
+
+var volatile byte _pin_ok = 0
+var volatile byte _late_ok = 0
+var volatile byte _task_hits = 0
+var volatile qword qa = 0
+var volatile qword qb = 0
+var bit flags[32]
+var byte idx = 2
+var byte i
+var pointer fp as function(byte in) return byte
+-- 0x20 bytes of earlier globals + 1984 bytes = 0x7E0; the task, inbox and
+-- bit-argument allocations follow and would cross 0x800 without the pin.
+var byte before[1984]
+var volatile byte usb_bdt[256] at 0x80000800
+
+function add_one(byte in x) return byte is
+   return x + 1
+end function
+
+procedure use_bits(bit in bits[]) is
+   if bits[idx] then
+      _late_ok = _late_ok + 1
+   end if
+end procedure
+
+task worker() is
+   _task_hits = _task_hits + 1
+   _task_yield
+   _task_hits = _task_hits + 1
+end task
+
+before[0] = 1
+usb_bdt[0] = 0x5A
+usb_bdt[255] = 0xA5
+qa = 0x0123456789ABCDEF
+qb = qa + 1
+flags[idx] = true
+use_bits(flags)
+fp is add_one
+_late_ok = _late_ok + fp(1)
+_task_start worker()
+_task_yield
+_task_yield
+_pin_ok = 1
+if usb_bdt[0] != 0x5A then
+   _pin_ok = 0
+end if
+if usb_bdt[255] != 0xA5 then
+   _pin_ok = 0
+end if
+forever loop
+end loop

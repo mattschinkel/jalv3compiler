@@ -257,6 +257,9 @@ result_t pfile_open(pfile_t **dst,
     pf->code_location = 0;
     pf->data_low      = 0;
     pf->data_high     = 0;
+    pf->data_remove   = 0;
+    pf->data_remove_ct = 0;
+    pf->data_remove_alloc = 0;
 
     pf->vectors    = vectors;
     pf->vector_arg = arg;
@@ -368,6 +371,8 @@ void pfile_close(pfile_t *pf)
   }
   FREE(pf->dynstr_reg);
   pf->dynstr_reg = 0;
+  FREE(pf->data_remove);
+  pf->data_remove = 0;
   pf->dynstr_reg_ct    = 0;
   pf->dynstr_reg_alloc = 0;
   pfile_hex_line_flush(pf);
@@ -5665,6 +5670,54 @@ void pfile_data_range_add(pfile_t *pf, ulong lo, ulong hi)
 ulong pfile_data_high_get(const pfile_t *pf)
 {
   return (pf) ? pf->data_high : 0;
+}
+
+void pfile_data_remove_add(pfile_t *pf, ulong lo, ulong hi)
+{
+  pfile_data_range_t *tmp;
+  size_t              n;
+  ulong               t;
+
+  if (!pf) {
+    return;
+  }
+  if (hi < lo) {
+    t  = lo;
+    lo = hi;
+    hi = t;
+  }
+  if (pf->data_remove_ct == pf->data_remove_alloc) {
+    n = pf->data_remove_alloc ? (2U * pf->data_remove_alloc) : 8U;
+    tmp = REALLOC(pf->data_remove, n * sizeof(*tmp));
+    if (!tmp) {
+      return;
+    }
+    pf->data_remove       = tmp;
+    pf->data_remove_alloc = n;
+  }
+  pf->data_remove[pf->data_remove_ct].lo = lo;
+  pf->data_remove[pf->data_remove_ct].hi = hi;
+  pf->data_remove_ct++;
+}
+
+size_t pfile_data_remove_ct_get(const pfile_t *pf)
+{
+  return (pf) ? pf->data_remove_ct : 0;
+}
+
+boolean_t pfile_data_remove_get(const pfile_t *pf, size_t ii,
+    ulong *lo, ulong *hi)
+{
+  if (!pf || (ii >= pf->data_remove_ct)) {
+    return BOOLEAN_FALSE;
+  }
+  if (lo) {
+    *lo = pf->data_remove[ii].lo;
+  }
+  if (hi) {
+    *hi = pf->data_remove[ii].hi;
+  }
+  return BOOLEAN_TRUE;
 }
 
 const pfile_multiply_width_table_entry_t *

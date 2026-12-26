@@ -36,6 +36,13 @@ struct pfile_str_heap_defer_ {
 };
 typedef struct pfile_str_heap_defer_ pfile_str_heap_defer_t;
 
+/* `pragma data_remove` ranges, kept for back ends that size RAM from the
+ * device file (libpic32) rather than from the PIC data-bank lists. */
+typedef struct pfile_data_range_ {
+  ulong lo;
+  ulong hi;
+} pfile_data_range_t;
+
 struct pfile_ {
   flag_t          flags;
   flag_t          debug_sub;      /* PFILE_DBGSUB_* (jal -debug=…) */
@@ -50,6 +57,9 @@ struct pfile_ {
                                    * default; 0 = backend default) */
   ulong           data_low;       /* lowest `pragma data` address seen */
   ulong           data_high;      /* highest `pragma data` address seen */
+  pfile_data_range_t *data_remove;
+  size_t            data_remove_ct;
+  size_t            data_remove_alloc;
 
   const char      *COD_name;
   COD_directory_t *COD_dir;

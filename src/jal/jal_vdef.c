@@ -3073,6 +3073,41 @@ void jal_parse_var_common(pfile_t *pf,
               value_release(n);
             }
           }
+          if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "align")) {
+            value_t  aval;
+            unsigned long align;
+            size_t   ii;
+
+            pf_token_get(pf, PF_TOKEN_NEXT);
+            aval = jal_parse_expr(pf);
+            if (aval) {
+              if (!value_is_const(aval)) {
+                pfile_log(pf, PFILE_LOG_ERR, PFILE_MSG_CONSTANT_EXPECTED);
+              } else {
+                variable_const_t n;
+
+                n     = value_const_get(aval);
+                align = (unsigned long) n;
+                if ((n != (variable_const_t) align) || !align
+                    || (align & (align - 1UL))) {
+                  pfile_log(pf, PFILE_LOG_ERR,
+                    "align requires a positive power-of-two constant");
+                } else if (inf.master) {
+                  pfile_log(pf, PFILE_LOG_ERR,
+                    "align requires an absolute `at` address");
+                } else {
+                  for (ii = 0; ii < inf.base_ct; ii++) {
+                    if ((unsigned long) inf.base[ii] % align) {
+                      pfile_log(pf, PFILE_LOG_ERR,
+                        "address 0x%08lX is not %lu-byte aligned",
+                        (unsigned long) inf.base[ii], align);
+                    }
+                  }
+                }
+              }
+              value_release(aval);
+            }
+          }
         }
       } else if (pf_token_is(pf, PF_TOKEN_CURRENT, PFILE_LOG_NONE, "is")) {
         /* an alias */
